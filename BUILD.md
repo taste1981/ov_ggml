@@ -50,42 +50,38 @@ A laptop takes several times longer. Use a short root folder such as `C:\ov`, be
 
 ## 2. Get the sources
 
-Several Windows fixes are in pull requests to Yamini's repositories that may not be merged yet; [PR_GATEKEEPING.md](PR_GATEKEEPING.md) lists them. Until they are merged, start from the `taste1981` branches, which contain them:
+All the fixes this package needs are merged into Yamini's branches ([PR_GATEKEEPING.md](PR_GATEKEEPING.md) lists them). The package was last tested at these commits:
 
-| Repository | Branch to use now | Contains | Once the PRs are merged |
-| :-- | :-- | :-- | :-- |
-| OpenVINO | `taste1981/openvino` `ggml_plugin_windows`, plus a merge of `ggml_plugin_mixed_batch` | `ynimmaga/openvino` `ggml_plugin` + #101 + #102 | `ynimmaga/openvino` `ggml_plugin` |
-| GenAI | `taste1981/openvino.genai` `ggml_adapter_windows` | `ynimmaga/openvino.genai` `ggml_adapter` + #1 | `ynimmaga/openvino.genai` `ggml_adapter` |
-| generator | `taste1981/ggml-cgraph-generator` `cmake-cross-platform`, plus a merge of `dump_scale_rows_constant` | `plugin_artifacts` + #1 + #2 | `ynimmaga/ggml-cgraph-generator` `plugin_artifacts` |
-
-Start OpenVINO from `ggml_plugin_windows`, not from Yamini's `ggml_plugin` with the fix pulled in afterwards. That branch makes git write the `.patch` files with LF line endings, and a checkout made before that rule was in place keeps CRLF; see the Windows notes at the end.
+| Repository | Branch | Tested at |
+| :-- | :-- | :-- |
+| OpenVINO | `ynimmaga/openvino` `ggml_plugin` | `be838c56` |
+| GenAI | `ynimmaga/openvino.genai` `ggml_adapter` | `ce675e6` |
+| generator | `ynimmaga/ggml-cgraph-generator` `plugin_artifacts` | `a1dae82` |
+| llama.cpp (dumping only) | `ggml-org/llama.cpp` | `dd6b945be` (b12304) |
 
 ```bat
 mkdir C:\ov & cd /d C:\ov
 
-git clone --filter=blob:none -b ggml_plugin_windows https://github.com/taste1981/openvino.git
+git clone --filter=blob:none -b ggml_plugin https://github.com/ynimmaga/openvino.git
 cd openvino
-git pull --no-rebase --no-edit https://github.com/taste1981/openvino.git ggml_plugin_mixed_batch
 git submodule update --init --depth 1 src/plugins/auto/thirdparty/ipf src/plugins/intel_cpu/thirdparty/mlas ^
-    src/plugins/intel_cpu/thirdparty/onednn src/plugins/intel_gpu/thirdparty/onednn_gpu thirdparty/gflags/gflags ^
+    src/plugins/intel_cpu/thirdparty/onednn src/plugins/intel_gpu/thirdparty/onednn_gpu ^
+    src/plugins/intel_gpu/thirdparty/TernOCL thirdparty/gflags/gflags ^
     thirdparty/ittapi/ittapi thirdparty/json/nlohmann_json thirdparty/level_zero/level-zero thirdparty/ocl/cl_headers ^
     thirdparty/ocl/clhpp_headers thirdparty/ocl/icd_loader thirdparty/pugixml thirdparty/telemetry thirdparty/xbyak ^
     thirdparty/zlib/zlib
 cd ..
 
-git clone -b ggml_adapter_windows https://github.com/taste1981/openvino.genai.git
+git clone -b ggml_adapter https://github.com/ynimmaga/openvino.genai.git
 git -C openvino.genai submodule update --init
 
 git clone https://github.com/ggml-org/llama.cpp.git
 git -C llama.cpp checkout dd6b945be
 
-git clone -b cmake-cross-platform https://github.com/taste1981/ggml-cgraph-generator.git
-git -C ggml-cgraph-generator pull --no-rebase --no-edit https://github.com/taste1981/ggml-cgraph-generator.git dump_scale_rows_constant
+git clone -b plugin_artifacts https://github.com/ynimmaga/ggml-cgraph-generator.git
 ```
 
-The `git pull` lines create a merge commit. If git asks who you are, set `git config --global user.name` and `user.email`, or add `-c user.name=me -c user.email=me@example.com` after `git`.
-
-The submodule list is what this configuration needs: CPU, GPU, GGML and AUTO plugins, IR and GGUF frontends, samples. `git submodule update --init --recursive` also works but downloads much more.
+The submodule list is what this configuration needs: CPU, GPU, GGML and AUTO plugins, IR and GGUF frontends, samples. The GPU plugin's configure fails without `TernOCL`. `git submodule update --init --recursive` also works but downloads much more.
 
 ## 3. Build OpenVINO with the GGML plugin
 
@@ -105,12 +101,12 @@ cmake --build build\openvino --config Release -j 16
 
 | Option | Effect |
 | :-- | :-- |
-| `ENABLE_GGML_CGRAPH_LOADER=ON` | builds the cgraph loader and the `GGML` device plugin, and fetches ggml v0.23.0 with two local patches |
+| `ENABLE_GGML_CGRAPH_LOADER=ON` | builds the cgraph loader and the `GGML` device plugin, and fetches ggml v0.23.0 with two local patches. ggml is linked statically into the loader, with its symbols hidden. |
 | `ENABLE_GGML_VULKAN=ON` | builds ggml's Vulkan backend and needs `glslc`. With `OFF`, only ggml's CPU backend is built and no Vulkan SDK is needed. |
-| `ENABLE_INTEL_GPU=ON` | OpenVINO's own GPU plugin, the baseline on Intel GPUs. With `OFF`, the build is faster and the `onednn_gpu`, `ocl` and `level-zero` submodules aren't needed. |
+| `ENABLE_INTEL_GPU=ON` | OpenVINO's own GPU plugin, the baseline on Intel GPUs. With `OFF`, the build is faster and the `onednn_gpu`, `TernOCL`, `ocl` and `level-zero` submodules aren't needed. |
 | frontend, Python and test options | turned off for a smaller build. The GGML path needs none of them; GenAI's own GGUF path uses the GGUF frontend, which stays on. |
 
-The binaries go to `openvino\bin\intel64\Release\` inside the source tree, not into the build folder: `openvino.dll`, the plugins, `openvino_ggml_cgraph_loader.dll`, `ggml*.dll`, `OpenCL.dll`, TBB, and the samples. Check the result with `openvino\bin\intel64\Release\hello_query_device.exe`, which should list `CPU`, `GGML` and, on a machine with an Intel GPU, `GPU`.
+The binaries go to `openvino\bin\intel64\Release\` inside the source tree, not into the build folder: `openvino.dll`, the plugins, `openvino_ggml_cgraph_loader.dll` (with ggml inside), `OpenCL.dll`, TBB, and the samples. Check the result with `openvino\bin\intel64\Release\hello_query_device.exe`, which should list `CPU`, `GGML` and, on a machine with an Intel GPU, `GPU`.
 
 ## 4. Build OpenVINO GenAI
 
@@ -169,7 +165,7 @@ set PATH=C:\ov\openvino\bin\intel64\Release;C:\ov\build\genai\openvino_genai;%PA
 
 ## 6. Build the artifact dumper and dump new artifacts
 
-The artifacts in this package cover 34 models with a 512-entry KV cache. Other models, context sizes or prefill buckets need new dumps.
+The artifacts in this package cover 35 models (the 34 validated ones and gpt-oss-20b) with a 512-entry KV cache, in the `ov-cgraph-v2` format. The plugin refuses `ov-cgraph-v1` artifacts from older generators; dump those again. Other models, context sizes or prefill buckets need new dumps.
 
 Build llama.cpp CPU-only. If a GPU backend is present at dump time, dumps with `N_TOKENS` of 16 or more record backend-specific repacked weights that the loader can't use. Then build the generator against it:
 
@@ -182,7 +178,7 @@ cmake -S ggml-cgraph-generator -B ggml-cgraph-generator\build -G "Visual Studio 
 cmake --build ggml-cgraph-generator\build --config Release -j 16
 ```
 
-This produces `ggml-cgraph-generator\build\Release\dump_cgraph.exe` and `dump_vision.exe`, with the llama.cpp DLLs copied next to them. For `dump_whisper`, also clone whisper.cpp (tested at `d2c6f05a`), build its ggml libraries (`cmake --build whisper.cpp\build --config Release --target ggml`), and add `-DWHISPER_CPP_DIR=C:\ov\whisper.cpp` to the generator's configure.
+This produces `ggml-cgraph-generator\build\Release\dump_cgraph.exe` and `dump_vision.exe`, with the llama.cpp DLLs copied next to them. Until [ggml-cgraph-generator#6](https://github.com/ynimmaga/ggml-cgraph-generator/pull/6) is merged, `dump_vision` fails to compile (`cgraph_capture.hpp` lacks `#include <set>`); `dump_cgraph`, which every artifact here comes from, builds fine. For `dump_whisper`, also clone whisper.cpp (tested at `d2c6f05a`), build its ggml libraries (`cmake --build whisper.cpp\build --config Release --target ggml`), and add `-DWHISPER_CPP_DIR=C:\ov\whisper.cpp` to the generator's configure.
 
 Dumping, from any folder (the outputs are written to the current folder):
 
@@ -216,7 +212,7 @@ Windows loads DLLs from the executable's folder first, and OpenVINO finds its pl
 
 ## Windows notes
 
-- **CRLF patch files:** OpenVINO and GenAI patch their dependencies at configure time with `git apply`. Their `.gitattributes` (`* text=auto`) gives Windows checkouts CRLF `.patch` files, which `git apply` rejects against LF sources when `core.autocrlf` is false. The fixed branches add `*.patch text eol=lf`. For a checkout made without that rule, delete the `.patch` files and check them out again (`git checkout -- <folder>`).
+- **CRLF patch files:** OpenVINO and GenAI patch their dependencies at configure time with `git apply`. Their `.gitattributes` (`* text=auto`) gives Windows checkouts CRLF `.patch` files, which `git apply` rejects against LF sources when `core.autocrlf` is false. Yamini's branches now set `*.patch text eol=lf`. A checkout made before that rule keeps CRLF `.patch` files: delete them and check them out again (`git checkout -- <folder>`).
 - **OpenMP:** ggml is built without OpenMP on Windows. With MSVC's OpenMP, unloading the plugin crashed the process at exit.
 - **Several Visual Studio installations:** `-G "Visual Studio 17 2022"` makes CMake pick a VS 2022 instance. To choose one, add `-DCMAKE_GENERATOR_INSTANCE="C:/Program Files/Microsoft Visual Studio/2022/Enterprise"`.
 - **ICU:** the tokenizers build ICU only with `-DREGENERATE_PRECOMPILED_CHARSMAP=ON`. That build calls `msbuild` from `PATH`, so it needs a Developer Command Prompt. The default doesn't build ICU.

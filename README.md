@@ -21,7 +21,7 @@ The models are the Q4_K_M files from the "Validated Models" table of the llama.c
 - [BUILD.md](BUILD.md): how to build everything from source on Windows.
 - [PR_GATEKEEPING.md](PR_GATEKEEPING.md): the pull requests to Yamini's repositories that this package needs, and their status.
 
-The GitHub repository doesn't store `bin\`. The release zip `ggml_ov_test.zip`, on the repository's [Releases](https://github.com/taste1981/ov_ggml/releases) page, holds the whole package, `bin\` included.
+The GitHub repository doesn't store `bin\`. The release zip `ggml_ov_test.zip`, on the repository's [Releases](https://github.com/taste1981/ov_ggml/releases) page, holds the whole package, `bin\` included. That zip (2026-11-13) predates the `ov-cgraph-v2` artifact format: its `bin\` loads only the artifacts inside the zip. The artifacts in this repository need a build of Yamini's current branches ([BUILD.md](BUILD.md)).
 
 ## Contents
 
