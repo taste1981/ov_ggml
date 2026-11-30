@@ -8,7 +8,7 @@ Severity, as in the review: **P0** wrong results or memory corruption; **P1** bl
 
 ## 1. Fixed since the review
 
-The fixes are in pull requests to Yamini's repositories, listed in [PR_GATEKEEPING.md](../PR_GATEKEEPING.md). All of them are merged.
+The fixes are in pull requests to Yamini's repositories, listed with their status in [PR_GATEKEEPING.md](../PR_GATEKEEPING.md).
 
 | Problem | Effect | Fix | Where |
 | :-- | :-- | :-- | :-- |

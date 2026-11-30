@@ -1,6 +1,6 @@
 # PR gatekeeping
 
-This package was built and tested with the changes in these pull requests to Yamini's (ynimmaga) branches. All of them are merged, so build from Yamini's branches (the last column of [BUILD.md](BUILD.md)'s source table).
+This package was built and tested with the changes in these pull requests to Yamini's (ynimmaga) branches. The status column shows which are merged. Everything [BUILD.md](BUILD.md) needs is merged, so build from Yamini's branches as it describes.
 
 | PR | Branch | Change | Tested head | Status (2026-11-30) |
 | :-- | :-- | :-- | :-- | :-- |
