@@ -19,6 +19,8 @@ The models are the Q4_K_M files from the "Validated Models" table of the llama.c
 - [Performance notes](reports/arrowlake_core-ultra-9-285k/PERFORMANCE_NOTES.md) from a Core Ultra 9 285K (Arrow Lake): latest four-path measurements on its integrated graphics, grouped by model and quantization.
 - [Architecture and design review](docs/architecture.pdf) of the GGML device, its GenAI integration and the artifact dumper. It is also in [HTML](docs/architecture.html); download that to view it in a browser.
 - [BUILD.md](BUILD.md): how to build everything from source on Windows.
+- [Design of the GGML device without artifacts](docs/gguf_runtime_design.pdf): on the `ggml_gguf_runtime` branches of OpenVINO and GenAI, OpenVINO's GGUF frontend builds the graphs at compile time, so the device compiles a `.gguf` directly and needs no dumped artifacts. It is also in [HTML](docs/gguf_runtime_design.html).
+- [BUILD_GGUF_RUNTIME.md](BUILD_GGUF_RUNTIME.md): how to build and run the `ggml_gguf_runtime` branches.
 - [PR_GATEKEEPING.md](PR_GATEKEEPING.md): the pull requests to Yamini's repositories that this package needs, and their status.
 
 The GitHub repository doesn't store `bin\`. The release zip `ggml_ov_test.zip`, on the repository's [Releases](https://github.com/taste1981/ov_ggml/releases) page, holds the whole package, `bin\` included. That zip (2026-11-13) predates the `ov-cgraph-v2` artifact format: its `bin\` loads only the artifacts inside the zip. The artifacts in this repository need a build of Yamini's current branches ([BUILD.md](BUILD.md)).
@@ -37,10 +39,11 @@ scripts\      run_tests.py      run the whole test and write a summary
               summarize.py      merge the CPU and GPU passes into summary.md
               gguf_meta.py      inspect a GGUF (stop tokens, chat template)
 reports\      results of these scripts, with a test report
-docs\         gap analysis; architecture and design review (PDF, HTML)
+docs\         gap analysis; architecture and design review (PDF, HTML); design without artifacts (PDF, HTML)
 src\ggml_llm\ driver source (C++, CMake)
 src\genai_samples\  CMake wrapper that builds GenAI's text-generation samples (see BUILD.md)
 BUILD.md      how to build all of this from source
+BUILD_GGUF_RUNTIME.md  how to build the ggml_gguf_runtime branches (no artifacts)
 PR_GATEKEEPING.md  the pull requests this package needs
 ```
 

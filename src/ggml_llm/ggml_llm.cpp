@@ -1,8 +1,11 @@
 // Runs a dumped llama.cpp decoder graph on the OpenVINO "GGML" device through GenAI's LLMPipeline.
-// Passing a device (CPU, GPU) instead of an artifact runs the same .gguf through GenAI's own GGUF path.
+// Passing a device instead of an artifact runs the .gguf itself through GenAI: GenAI's own GGUF path
+// for CPU / GPU, and for GGML the plugin that builds the ggml graphs from the GGUF frontend at compile
+// time (LLMPipeline(model.gguf, "GGML", properties); no artifact, no GGML_WEIGHTS).
 //
 // usage: ggml_llm <model.gguf> <artifact.json|device> "<prompt>" [max_new_tokens] [GGML_KEY=value ...]
-//   e.g. GGML_BACKEND=Vulkan0, GGML_BUCKETS=8:decoder_b8.json, GGML_PAGED=YES (continuous batching);
+//   e.g. GGML_BACKEND=Vulkan0, GGML_BUCKETS=8:decoder_b8.json (artifacts), GGML_CONTEXT_SIZE=4096 and
+//   GGML_PREFILL_BUCKETS=64 (device GGML), GGML_PAGED=YES (continuous batching);
 //   STOP_IDS=106,1 sets GenAI stop tokens instead; WARMUP=1 runs an untimed generate first.
 //
 // Compile-only mode (no generate): COMPILE_RUNS=N compiles the artifact N times, printing load
@@ -43,7 +46,7 @@ int main(int argc, char* argv[]) try {
     const std::string gguf = argv[1], target = argv[2], prompt = argv[3];
     ov::genai::GenerationConfig config;
     config.max_new_tokens = argc > 4 ? std::stoul(argv[4]) : 32;
-    ov::AnyMap properties{{"GGML_WEIGHTS", gguf}};
+    ov::AnyMap properties;
     bool warmup = false;
     int compile_runs = 0;
     bool release = false;
@@ -100,6 +103,13 @@ int main(int argc, char* argv[]) try {
         properties[kv.substr(0, eq)] = kv.substr(eq + 1);
     }
 
+    const bool artifact = target.size() > 5 && target.compare(target.size() - 5, 5, ".json") == 0;
+    if (artifact) {
+        properties["GGML_WEIGHTS"] = gguf;
+    }
+    // What the compile-only and TWO_PIPE modes hand to the GGML device: the artifact, or the .gguf itself.
+    const std::string compile_path = artifact ? target : gguf;
+
     if (compile_runs > 0) {
         ov::Core core;
         std::vector<ov::CompiledModel> compiled;
@@ -107,7 +117,7 @@ int main(int argc, char* argv[]) try {
             if (release) {
                 compiled.clear();  // the registry entry expires with the model
             }
-            const std::string path = i > 0 && !art2.empty() ? art2 : target;
+            const std::string path = i > 0 && !art2.empty() ? art2 : compile_path;
             const auto c0 = std::chrono::steady_clock::now();
             compiled.push_back(core.compile_model(path, "GGML", properties));
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
@@ -127,7 +137,7 @@ int main(int argc, char* argv[]) try {
         }
         const auto t0 = std::chrono::steady_clock::now();
         ov::Core core;
-        auto compiled = core.compile_model(target, "GGML", properties);
+        auto compiled = core.compile_model(compile_path, "GGML", properties);
         ov::genai::Tokenizer tokenizer(gguf);
         std::vector<std::unique_ptr<ov::genai::LLMPipeline>> pipes;
         for (int i = 0; i < 2; ++i) {
@@ -171,9 +181,11 @@ int main(int argc, char* argv[]) try {
 
     const auto t0 = std::chrono::steady_clock::now();
     std::unique_ptr<ov::genai::LLMPipeline> pipe;
-    const bool artifact = target.size() > 5 && target.compare(target.size() - 5, 5, ".json") == 0;
-    if (!artifact) {  // an OpenVINO device: GenAI's own GGUF path
-        pipe = std::make_unique<ov::genai::LLMPipeline>(gguf, target);
+    if (!artifact) {  // an OpenVINO device: GenAI routes the .gguf (GGML: to the plugin's own GGUF path)
+        if (properties.erase("GGML_PAGED")) {  // GenAI asks the device for paged attention itself
+            properties[ov::genai::scheduler_config.name()] = ov::genai::SchedulerConfig{};
+        }
+        pipe = std::make_unique<ov::genai::LLMPipeline>(gguf, target, properties);
     } else {
         ov::Core core;
         auto compiled = core.compile_model(target, "GGML", properties);

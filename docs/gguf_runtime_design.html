@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GGML device: graphs built at compile time by OpenVINO's GGUF frontend — Design</title>
+<style>
+  :root {
+    --fg: #1f2937; --muted: #4b5563; --line: #d1d5db; --bg-soft: #f8fafc;
+    --ov: #2563eb; --ov-bg: #e8f1fd; --genai: #7c3aed; --genai-bg: #f1ebfd;
+    --off: #b45309; --off-bg: #fff4e5; --ggml: #0f766e; --ggml-bg: #e6f6f1;
+    --warn: #b91c1c; --warn-bg: #fdecec; --plan: #047857; --plan-bg: #ecfdf5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--fg); background: #fff;
+         font: 15px/1.55 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 40px 80px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 22px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 18px; margin: 28px 0 8px; }
+  h4 { font-size: 15.5px; margin: 20px 0 6px; }
+  p, li { max-width: 980px; }
+  a { color: var(--ov); text-decoration: none; } a:hover { text-decoration: underline; }
+  code, .mono { font-family: "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace; font-size: 0.88em; }
+  code { background: #f3f4f6; padding: 1px 4px; border-radius: 3px; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .subtitle { color: var(--muted); font-size: 16px; margin: 0 0 18px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 6px 9px; vertical-align: top; text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; }
+  tr:nth-child(even) td { background: #fbfcfe; }
+  table.meta td:first-child { width: 170px; font-weight: 600; background: #f8fafc; }
+  .callout { border-left: 4px solid var(--ov); background: var(--ov-bg); padding: 10px 14px; margin: 14px 0; border-radius: 0 6px 6px 0; }
+  .callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  .callout.plan { border-color: var(--plan); background: var(--plan-bg); }
+  .callout.genai { border-color: var(--genai); background: var(--genai-bg); }
+  .callout p { margin: 4px 0; }
+  .pill { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 10px; color: #fff; white-space: nowrap; }
+  .st-new { background: #047857; } .st-changed { background: #2563eb; } .st-moved { background: #7c3aed; }
+  .st-gone { background: #b91c1c; } .st-same { background: #6b7280; }
+  figure { margin: 18px 0 26px; padding: 14px 14px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; break-inside: avoid; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  figcaption b { color: var(--fg); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+  .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -2px; border-radius: 2px; border: 1.5px solid; }
+  .lg-ov::before { background: var(--ov-bg); border-color: var(--ov) !important; }
+  .lg-genai::before { background: var(--genai-bg); border-color: var(--genai) !important; }
+  .lg-ggml::before { background: var(--ggml-bg); border-color: var(--ggml) !important; }
+  .lg-file::before { background: #fff; border-style: dashed !important; border-color: #6b7280 !important; }
+  .lg-ext::before { background: #f3f4f6; border-color: #9ca3af !important; }
+  .lg-gone::before { background: var(--warn-bg); border-color: var(--warn) !important; border-style: dashed !important; }
+  .lg-plan::before { background: var(--plan-bg); border-color: var(--plan) !important; }
+  nav.toc { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px; margin: 18px 0 8px; }
+  nav.toc ol { margin: 4px 0; padding-left: 22px; columns: 2; column-gap: 40px; }
+  nav.toc li { margin: 2px 0; break-inside: avoid; }
+  .kd { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 10px 0; background: #fff; }
+  .kd h4 { margin: 2px 0 6px; }
+  .kd p { margin: 4px 0; }
+  .small { font-size: 13px; color: var(--muted); }
+  /* ---- SVG diagram styling (shared by all figures) ---- */
+  svg.d text { font-family: "Segoe UI", system-ui, Arial, sans-serif; font-size: 12px; fill: #1f2937; }
+  svg.d .tt { font-weight: 700; font-size: 13px; }
+  svg.d .ts { font-size: 11px; fill: #4b5563; }
+  svg.d .tm { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
+  svg.d .tg { font-weight: 700; font-size: 12px; fill: #64748b; letter-spacing: 0.04em; }
+  svg.d .tr { fill: #b91c1c; } svg.d .tp { fill: #047857; }
+  svg.d rect, svg.d polygon { stroke-width: 1.5; }
+  svg.d .b-ov { fill: #e8f1fd; stroke: #2563eb; }
+  svg.d .b-genai { fill: #f1ebfd; stroke: #7c3aed; }
+  svg.d .b-ggml { fill: #e6f6f1; stroke: #0f766e; }
+  svg.d .b-file { fill: #ffffff; stroke: #6b7280; stroke-dasharray: 5 3; }
+  svg.d .b-ext { fill: #f3f4f6; stroke: #9ca3af; }
+  svg.d .b-gone { fill: #fdecec; stroke: #b91c1c; stroke-dasharray: 5 3; }
+  svg.d .b-plan { fill: #ecfdf5; stroke: #047857; }
+  svg.d .b-white { fill: #ffffff; stroke: #94a3b8; }
+  svg.d .b-wov { fill: #ffffff; stroke: #2563eb; }
+  svg.d .b-wgenai { fill: #ffffff; stroke: #7c3aed; }
+  svg.d .b-wggml { fill: #ffffff; stroke: #0f766e; }
+  svg.d .b-scratch { fill: #fdecec; stroke: #b91c1c; }
+  svg.d .b-slots { fill: #ecfdf5; stroke: #047857; }
+  svg.d .grp { fill: none; stroke: #cbd5e1; stroke-dasharray: 7 4; stroke-width: 1.3; }
+  svg.d .ll { stroke: #94a3b8; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  svg.d .a { stroke: #374151; stroke-width: 1.4; fill: none; }
+  svg.d .a-d { stroke: #374151; stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+  svg.d .a-g { stroke: #047857; stroke-width: 1.4; fill: none; }
+  svg.d .a-b { stroke: #2563eb; stroke-width: 1.4; fill: none; }
+  @media print {
+    main { max-width: none; padding: 0 10mm; }
+    h2, h3, h4 { break-after: avoid; }
+    nav.toc ol { columns: 1; }
+  }
+</style>
+</head>
+<body>
+<!-- Shared arrowhead markers for every diagram -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+    <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker>
+    <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+  </defs>
+</svg>
+<main>
+
+<h1>The GGML device without an offline step<br>ggml graphs built at compile time by OpenVINO's GGUF frontend</h1>
+<p class="subtitle">Design document: how OpenVINO GenAI, the OpenVINO GGUF frontend and the GGML device plugin work together once the cgraph generator, the dumped artifacts and the cgraph loader are gone</p>
+
+<table class="meta">
+  <tr><td>Status</td><td>Proof of concept on branch <code>ggml_gguf_runtime</code>, not yet reviewed. Experimental and <b>off by default</b> (<code>ENABLE_GGML_PLUGIN=OFF</code>).</td></tr>
+  <tr><td>Code</td><td>
+    OpenVINO: <code>ynimmaga/openvino@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino</code>) at <code>a5a49cc7592</code>: <code>ggml_plugin</code> (<code>be838c56</code>) plus a merge of <code>openvinotoolkit/openvino</code> master (<code>c8104074101</code>), plus five commits (§14.1).<br>
+    OpenVINO GenAI: <code>ynimmaga/openvino.genai@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino.genai</code>) at <code>41a43da</code>: <code>ggml_adapter</code> (<code>ce675e6</code>) plus a merge of master (<code>de3f60c</code>), plus the routing commit.</td></tr>
+  <tr><td>Build</td><td><a href="https://github.com/taste1981/ov_ggml/blob/main/BUILD_GGUF_RUNTIME.md">BUILD_GGUF_RUNTIME.md</a> in the ov_ggml repository: step-by-step build and run instructions for these branches (Windows).</td></tr>
+  <tr><td>Supersedes</td><td>The artifact design of 2026-11-12 ("GGUF models on ggml backends via offline-captured llama.cpp graphs"). That design and its branches stay as they are and serve as the A/B reference.</td></tr>
+  <tr><td>Audience</td><td>OpenVINO core, GGUF frontend and OpenVINO GenAI reviewers</td></tr>
+  <tr><td>Date</td><td>2026-12-01</td></tr>
+</table>
+
+<nav class="toc"><b>Contents</b>
+<ol>
+  <li><a href="#summary">Summary</a></li>
+  <li><a href="#change">What changes, and why</a></li>
+  <li><a href="#goals">Goals and non-goals</a></li>
+  <li><a href="#overview">Architecture overview</a></li>
+  <li><a href="#genai">GenAI and OpenVINO</a></li>
+  <li><a href="#frontend">The GGUF frontend: one builder, two consumers</a></li>
+  <li><a href="#plugin">The GGML plugin</a></li>
+  <li><a href="#numerics">Numerics: parity with llama.cpp</a></li>
+  <li><a href="#build">Build and packaging</a></li>
+  <li><a href="#verification">Verification status</a></li>
+  <li><a href="#limitations">Limitations and known issues</a></li>
+  <li><a href="#alternatives">Alternatives considered</a></li>
+  <li><a href="#plan">Further plan and open questions</a></li>
+  <li><a href="#appendix">Appendix: commits, files, glossary</a></li>
+</ol>
+</nav>
+
+<!-- ================================================================================== -->
+<h2 id="summary">1. Summary</h2>
+
+<div class="callout">
+<p><b>One input, no offline step.</b> An application asks GenAI for <code>LLMPipeline("model.gguf", "GGML")</code>. GenAI compiles the <code>.gguf</code> on the GGML device. At compile time the GGML plugin asks OpenVINO's GGUF frontend for the model's graph and turns it into static ggml graphs, which run on a ggml backend (CPU, Vulkan, …).</p>
+</div>
+
+<ul>
+  <li><b>Removed:</b> the offline <i>ggml-cgraph-generator</i> (llama.cpp's graphs captured through <code>cb_eval</code>), the JSON artifacts it wrote per model and shape (<code>ov-cgraph-v2</code>), and the <i>openvino_ggml_cgraph_loader</i> library that parsed them. Removed with them: the properties <code>GGML_WEIGHTS</code>, <code>GGML_BUCKETS</code> and <code>GGML_CROSS</code>.</li>
+  <li><b>Source of the graph:</b> the GGUF frontend's native builder. It already describes every supported architecture as a graph of GGML-vocabulary ops (<code>GgufGraph</code>), which <code>convert()</code> translates into an <code>ov::Model</code> for the other devices. The frontend now also exports that graph through a dev API, <code>build_graph(path)</code>. <code>convert()</code> is unchanged.</li>
+  <li><b>The GGML plugin</b> gains a graph emitter (<code>GgufGraph</code> → <code>ggml_cgraph</code> for a given number of tokens, KV slots and output rows) and the ggml model runtime that used to live in the loader. Its runners, prefill buckets, KV ring, per-request state and weight sharing carry over.</li>
+  <li><b>GenAI</b> routes <code>device == "GGML"</code> with a <code>.gguf</code> to the device: a stateful pipeline by default, continuous batching when a <code>SchedulerConfig</code> asks for paged attention. Every other device keeps the frontend's conversion path.</li>
+  <li><b>Result so far:</b> the 35 decoder models of the published artifact set match the artifact build bit for bit at the artifact's shapes on the CPU backend. On Vulkan, 31 match bit for bit, 2 match token by token (§10), and 2 do not fit the test GPU in either build. Through GenAI, every text difference comes from GenAI master's detokenizer, not from the device.</li>
+</ul>
+
+<!-- ================================================================================== -->
+<h2 id="change">2. What changes, and why</h2>
+
+<figure id="fig1">
+<svg class="d" viewBox="0 0 1000 400" role="img" aria-label="Before and after">
+  <rect class="grp" x="8" y="8" width="984" height="150" rx="8"/>
+  <text class="tg" x="20" y="28">BEFORE · OFFLINE DUMP, RUNTIME REPLAY</text>
+
+  <rect class="b-file" x="20" y="44" width="100" height="72" rx="5"/>
+  <text class="tt" x="70" y="72" text-anchor="middle">model.gguf</text>
+  <text class="ts" x="70" y="90" text-anchor="middle">weights</text>
+  <text class="ts" x="70" y="104" text-anchor="middle">tokenizer</text>
+
+  <rect class="b-gone" x="140" y="44" width="180" height="72" rx="6"/>
+  <text class="tt" x="230" y="66" text-anchor="middle">ggml-cgraph-generator</text>
+  <text class="ts" x="230" y="84" text-anchor="middle">links llama.cpp (cb_eval)</text>
+  <text class="ts" x="230" y="100" text-anchor="middle">offline · per model × shape</text>
+
+  <rect class="b-gone" x="340" y="44" width="130" height="72" rx="5"/>
+  <text class="tt" x="405" y="66" text-anchor="middle">artifact .json</text>
+  <text class="ts" x="405" y="84" text-anchor="middle">ov-cgraph-v2</text>
+  <text class="ts" x="405" y="100" text-anchor="middle">topology, static shapes</text>
+
+  <rect class="b-genai" x="490" y="44" width="160" height="72" rx="6"/>
+  <text class="tt" x="570" y="66" text-anchor="middle">GenAI</text>
+  <text class="ts" x="570" y="84" text-anchor="middle">compile_model(json, "GGML",</text>
+  <text class="ts" x="570" y="100" text-anchor="middle">{GGML_WEIGHTS: gguf})</text>
+
+  <rect class="b-ov" x="670" y="44" width="170" height="72" rx="6"/>
+  <text class="tt" x="755" y="62" text-anchor="middle">GGML plugin</text>
+  <rect class="b-gone" x="682" y="72" width="146" height="36" rx="4"/>
+  <text class="ts" x="755" y="88" text-anchor="middle">cgraph loader:</text>
+  <text class="ts" x="755" y="101" text-anchor="middle">parse JSON → graph</text>
+
+  <rect class="b-ggml" x="860" y="44" width="120" height="72" rx="6"/>
+  <text class="tt" x="920" y="72" text-anchor="middle">ggml</text>
+  <text class="ts" x="920" y="90" text-anchor="middle">CPU · Vulkan</text>
+
+  <path class="a" d="M120,80 H137" marker-end="url(#ah)"/>
+  <path class="a" d="M320,80 H337" marker-end="url(#ah)"/>
+  <path class="a" d="M470,80 H487" marker-end="url(#ah)"/>
+  <path class="a" d="M650,80 H667" marker-end="url(#ah)"/>
+  <path class="a" d="M840,80 H857" marker-end="url(#ah)"/>
+  <path class="a-d" d="M70,116 V138 H755 V119" marker-end="url(#ah)"/>
+  <text class="ts" x="420" y="133">weights, by GGUF tensor name</text>
+
+  <rect class="grp" x="8" y="172" width="984" height="220" rx="8"/>
+  <text class="tg" x="20" y="192">NOW · GRAPHS BUILT AT COMPILE TIME FROM THE .GGUF</text>
+
+  <rect class="b-file" x="20" y="208" width="100" height="80" rx="5"/>
+  <text class="tt" x="70" y="240" text-anchor="middle">model.gguf</text>
+  <text class="ts" x="70" y="258" text-anchor="middle">the only input</text>
+
+  <rect class="b-genai" x="140" y="208" width="180" height="80" rx="6"/>
+  <text class="tt" x="230" y="230" text-anchor="middle">GenAI LLMPipeline</text>
+  <text class="ts" x="230" y="248" text-anchor="middle">("model.gguf", "GGML")</text>
+  <text class="ts" x="230" y="264" text-anchor="middle">routes to the device</text>
+
+  <rect class="b-ov" x="340" y="208" width="130" height="80" rx="6"/>
+  <text class="tt" x="405" y="232" text-anchor="middle">ov::Core</text>
+  <text class="ts" x="405" y="250" text-anchor="middle">compile_model</text>
+  <text class="ts" x="405" y="266" text-anchor="middle">(model.gguf, "GGML")</text>
+
+  <rect class="b-ov" x="490" y="208" width="350" height="80" rx="6"/>
+  <text class="tt" x="665" y="226" text-anchor="middle">GGML plugin</text>
+  <rect class="b-wov" x="500" y="236" width="106" height="44" rx="4"/>
+  <text x="553" y="254" text-anchor="middle">emitter</text>
+  <text class="ts" x="553" y="270" text-anchor="middle">GgufGraph → ggml</text>
+  <rect class="b-wov" x="612" y="236" width="106" height="44" rx="4"/>
+  <text x="665" y="254" text-anchor="middle">runtime</text>
+  <text class="ts" x="665" y="270" text-anchor="middle">tensors → buffers</text>
+  <rect class="b-wov" x="724" y="236" width="106" height="44" rx="4"/>
+  <text x="777" y="254" text-anchor="middle">runners</text>
+  <text class="ts" x="777" y="270" text-anchor="middle">stateful · paged</text>
+
+  <rect class="b-ggml" x="860" y="208" width="120" height="80" rx="6"/>
+  <text class="tt" x="920" y="240" text-anchor="middle">ggml</text>
+  <text class="ts" x="920" y="258" text-anchor="middle">CPU · Vulkan</text>
+
+  <path class="a" d="M120,248 H137" marker-end="url(#ah)"/>
+  <path class="a" d="M320,248 H337" marker-end="url(#ah)"/>
+  <path class="a" d="M470,248 H487" marker-end="url(#ah)"/>
+  <path class="a" d="M840,248 H857" marker-end="url(#ah)"/>
+
+  <rect class="b-ov" x="490" y="316" width="350" height="62" rx="6"/>
+  <text class="tt" x="665" y="336" text-anchor="middle">GGUF frontend (openvino_gguf_frontend)</text>
+  <text class="ts" x="665" y="353" text-anchor="middle">build_graph(path) → GgufGraph (dev API, new)</text>
+  <text class="ts" x="665" y="368" text-anchor="middle">the same native builder convert() uses</text>
+  <path class="a" d="M600,288 V313" marker-end="url(#ah)"/>
+  <text class="ts" x="606" y="306">call</text>
+  <path class="a" d="M730,316 V291" marker-end="url(#ah)"/>
+  <text class="ts" x="736" y="306">GgufGraph</text>
+  <path class="a" d="M70,288 V347 H487" marker-end="url(#ah)"/>
+  <text class="ts" x="150" y="342">metadata and tensor table → graph</text>
+</svg>
+<div class="legend"><span class="lg-gone">removed</span><span class="lg-ov">OpenVINO</span><span class="lg-genai">OpenVINO GenAI</span><span class="lg-ggml">ggml (external)</span><span class="lg-file">file</span></div>
+<figcaption><b>Figure 1. What goes away.</b> The generator, the JSON artifacts and the cgraph loader (red) are gone; the <code>.gguf</code> is the only input. The GGML plugin asks OpenVINO's GGUF frontend for the model's graph, the same graph the frontend translates into an <code>ov::Model</code> for the other devices, and emits it as ggml graphs. The plugin still reads the tensors from the file itself.</figcaption>
+</figure>
+
+<h3>Why</h3>
+<ul>
+  <li><b>No per-model offline step.</b> Each artifact was dumped by running llama.cpp on the model for one (KV size, token count) shape. New models, new shapes or a new llama.cpp meant new dumps, and a format change (<code>ov-cgraph-v1</code> → <code>v2</code>) made every published artifact unloadable at once.</li>
+  <li><b>One description of each architecture inside OpenVINO.</b> The GGUF frontend's builder already encodes the architectures for the CPU, GPU and NPU path. The GGML device now reuses it instead of a second, external description (llama.cpp's graph code).</li>
+  <li><b>Shapes chosen at compile time.</b> Context size and prefill buckets are compile properties. They used to be fixed by whichever artifacts had been dumped.</li>
+  <li><b>Fewer moving parts.</b> No generator repository, no JSON parser, no llama.cpp build at any stage, and one library fewer in OpenVINO.</li>
+</ul>
+
+<!-- ================================================================================== -->
+<h2 id="goals">3. Goals and non-goals</h2>
+<table>
+  <tr><th style="width:50%">Goals</th><th>Non-goals</th></tr>
+  <tr><td>
+    <ul>
+      <li>Run a <code>.gguf</code> on the GGML device through GenAI with no offline step.</li>
+      <li>Keep the frontend's <code>convert()</code> path and every other device unchanged.</li>
+      <li>GenAI takes the new path only when the device is GGML.</li>
+      <li>Keep the plugin's behaviour: stateful and paged runners, prefill buckets, KV ring, isolated infer requests, one weight upload per file and backend.</li>
+      <li>Support the decoder models the artifact flow supported, with the same results.</li>
+    </ul></td><td>
+    <ul>
+      <li>Model families the builder does not describe: BERT-family encoders, whisper, Qwen-Image DiT (§11).</li>
+      <li>VLM projectors in this iteration, although the builder has them (<code>clip</code>).</li>
+      <li>Changing the frontend's IR for ggml. The builder graph is consumed as it is.</li>
+      <li>A llama.cpp dependency at any stage.</li>
+    </ul></td></tr>
+</table>
+
+<!-- ================================================================================== -->
+<h2 id="overview">4. Architecture overview</h2>
+
+<figure id="fig2">
+<svg class="d" viewBox="0 0 1000 600" role="img" aria-label="System context">
+  <rect class="b-white" x="20" y="14" width="960" height="44" rx="6"/>
+  <text class="tt" x="500" y="32" text-anchor="middle">Application</text>
+  <text class="ts" x="500" y="50" text-anchor="middle">ov::genai::LLMPipeline pipe("model.gguf", "GGML", {GGML_BACKEND, GGML_CONTEXT_SIZE, …});   pipe.generate(prompt)</text>
+  <path class="a" d="M500,58 V73" marker-end="url(#ah)"/>
+
+  <rect class="b-genai" x="20" y="76" width="960" height="128" rx="6"/>
+  <text class="tt" x="500" y="96" text-anchor="middle">OpenVINO GenAI · libopenvino_genai</text>
+  <rect class="b-wgenai" x="32" y="106" width="220" height="88" rx="5"/>
+  <text class="tt" x="142" y="124" text-anchor="middle">LLMPipeline(path, device)</text>
+  <text class="ts" x="142" y="142" text-anchor="middle">device "GGML" and a .gguf:</text>
+  <text class="ts" x="142" y="157" text-anchor="middle">compile the file on the device</text>
+  <text class="ts" x="142" y="172" text-anchor="middle">(the only GenAI change)</text>
+  <rect class="b-wgenai" x="264" y="106" width="220" height="88" rx="5"/>
+  <text class="tt" x="374" y="124" text-anchor="middle">StatefulLLMPipeline</text>
+  <text class="ts" x="374" y="142" text-anchor="middle">default · one infer request</text>
+  <text class="ts" x="374" y="157" text-anchor="middle">input_ids · attention_mask ·</text>
+  <text class="ts" x="374" y="172" text-anchor="middle">position_ids · beam_idx → logits</text>
+  <rect class="b-wgenai" x="496" y="106" width="220" height="88" rx="5"/>
+  <text class="tt" x="606" y="124" text-anchor="middle">ContinuousBatchingAdapter</text>
+  <text class="ts" x="606" y="142" text-anchor="middle">SchedulerConfig → GGML_PAGED=YES</text>
+  <text class="ts" x="606" y="157" text-anchor="middle">paged inputs: past_lens,</text>
+  <text class="ts" x="606" y="172" text-anchor="middle">block_indices, key_cache.0, …</text>
+  <rect class="b-ext" x="728" y="106" width="240" height="88" rx="5"/>
+  <text class="tt" x="848" y="124" text-anchor="middle">Unchanged GenAI parts</text>
+  <text class="ts" x="848" y="142" text-anchor="middle">Tokenizer(.gguf) · chat template</text>
+  <text class="ts" x="848" y="157" text-anchor="middle">sampler · streamers · parsers</text>
+  <text class="ts" x="848" y="172" text-anchor="middle">other devices: frontend convert()</text>
+  <path class="a" d="M380,204 V225" marker-end="url(#ah)"/>
+  <text class="ts" x="388" y="219">compile_model("model.gguf", "GGML", props) · create_infer_request() · infer()</text>
+
+  <rect class="b-ov" x="20" y="228" width="960" height="280" rx="6"/>
+  <text class="tt" x="500" y="248" text-anchor="middle">OpenVINO</text>
+  <rect class="b-wov" x="32" y="258" width="130" height="60" rx="5"/>
+  <text class="tt" x="97" y="282" text-anchor="middle">ov::Core</text>
+  <text class="ts" x="97" y="300" text-anchor="middle">device registry</text>
+  <path class="a" d="M162,288 H185" marker-end="url(#ah)"/>
+
+  <rect class="b-wov" x="188" y="258" width="500" height="240" rx="6"/>
+  <text class="tt" x="438" y="278" text-anchor="middle">openvino_ggml_plugin · device "GGML"</text>
+  <rect class="b-ov" x="200" y="290" width="236" height="56" rx="4"/>
+  <text x="318" y="308" text-anchor="middle">Plugin · CompiledModel · InferRequest</text>
+  <text class="ts" x="318" y="325" text-anchor="middle">compile_model(path): .gguf only</text>
+  <text class="ts" x="318" y="339" text-anchor="middle">one weight upload per file × backend</text>
+  <rect class="b-ov" x="446" y="290" width="230" height="56" rx="4"/>
+  <text x="561" y="308" text-anchor="middle">Runners · GraphSet</text>
+  <text class="ts" x="561" y="325" text-anchor="middle">DecoderRunner · PagedDecoderRunner</text>
+  <text class="ts" x="561" y="339" text-anchor="middle">step · prefill buckets · KV windows</text>
+  <rect class="b-ov" x="200" y="356" width="476" height="56" rx="4"/>
+  <text x="438" y="374" text-anchor="middle">Emitter · GgmlModel::from_gguf(graph, path, backend, {T, KV, N})</text>
+  <text class="ts" x="438" y="392" text-anchor="middle">GgufGraph (OpenVINO ranks, dynamic T/KV) → static ggml_cgraph</text>
+  <text class="ts" x="438" y="405" text-anchor="middle">gguf_emitter.cpp (new)</text>
+  <rect class="b-ov" x="200" y="422" width="476" height="66" rx="4"/>
+  <text x="438" y="440" text-anchor="middle">ggml model runtime (moved here from the cgraph loader)</text>
+  <text class="ts" x="438" y="458" text-anchor="middle">backend choice · GGUF tensors → backend buffers · KV caches · compute</text>
+  <text class="ts" x="438" y="474" text-anchor="middle">per-op CPU fallback through ggml_backend_sched</text>
+
+  <rect class="b-wov" x="700" y="258" width="268" height="150" rx="6"/>
+  <text class="tt" x="834" y="278" text-anchor="middle">openvino_gguf_frontend</text>
+  <rect class="b-ov" x="712" y="288" width="244" height="48" rx="4"/>
+  <text x="834" y="306" text-anchor="middle">native builder</text>
+  <text class="ts" x="834" y="323" text-anchor="middle">arch registry → builders → GgufGraph</text>
+  <rect class="b-ov" x="712" y="344" width="118" height="54" rx="4"/>
+  <text x="771" y="364" text-anchor="middle">build_graph()</text>
+  <text class="ts" x="771" y="381" text-anchor="middle">dev API · new</text>
+  <rect class="b-ext" x="838" y="344" width="118" height="54" rx="4"/>
+  <text x="897" y="362" text-anchor="middle">convert()</text>
+  <text class="ts" x="897" y="377" text-anchor="middle">→ ov::Model</text>
+  <text class="ts" x="897" y="391" text-anchor="middle">unchanged</text>
+  <path class="a" d="M771,336 V341" marker-end="url(#ah)"/>
+  <path class="a" d="M897,336 V341" marker-end="url(#ah)"/>
+  <path class="a-b" d="M712,371 H679" marker-end="url(#ahb)"/>
+
+  <rect class="b-ext" x="700" y="418" width="268" height="46" rx="5"/>
+  <text x="834" y="436" text-anchor="middle">OpenVINO CPU plugin</text>
+  <text class="ts" x="834" y="452" text-anchor="middle">runs GenAI's tokenizer / detokenizer models</text>
+  <rect class="b-ext" x="700" y="470" width="268" height="30" rx="5"/>
+  <text class="ts" x="834" y="489" text-anchor="middle">CPU · GPU · NPU: the convert() path, unchanged</text>
+
+  <rect class="b-ggml" x="188" y="526" width="500" height="56" rx="6"/>
+  <text class="tt" x="438" y="546" text-anchor="middle">ggml v0.23.0 · linked statically, symbols hidden in the plugin</text>
+  <text class="ts" x="438" y="564" text-anchor="middle">backends: CPU · Vulkan (ENABLE_GGML_VULKAN) · others ggml provides</text>
+  <path class="a" d="M438,498 V523" marker-end="url(#ah)"/>
+  <rect class="b-white" x="700" y="526" width="268" height="56" rx="6"/>
+  <text class="tt" x="834" y="546" text-anchor="middle">CPU · GPU (Vulkan)</text>
+  <text class="ts" x="834" y="564" text-anchor="middle">all model compute runs here</text>
+  <path class="a" d="M688,554 H697" marker-end="url(#ah)"/>
+</svg>
+<div class="legend"><span class="lg-ov">OpenVINO component (new or changed)</span><span class="lg-genai">OpenVINO GenAI</span><span class="lg-ggml">ggml (external)</span><span class="lg-ext">existing, unchanged</span></div>
+<figcaption><b>Figure 2. System context.</b> GenAI keeps its tokenizer, chat template, sampler and schedulers; for the GGML device it compiles the file instead of an <code>ov::Model</code>. Inside OpenVINO, the plugin calls the frontend's new dev API (blue arrow) to get the builder graph. Only the plugin links ggml. Model compute never runs on an OpenVINO compute plugin; the CPU plugin still runs GenAI's tokenizer graphs.</figcaption>
+</figure>
+
+<table>
+  <tr><th>Component</th><th>Repository</th><th>Change</th><th>Role</th></tr>
+  <tr><td>LLMPipeline routing</td><td>openvino.genai</td><td><span class="pill st-changed">changed</span></td><td>Sends <code>device == "GGML"</code> with a <code>.gguf</code> to <code>compile_model(path, "GGML")</code>; picks stateful or continuous batching.</td></tr>
+  <tr><td>GGUF frontend builder</td><td>openvino</td><td><span class="pill st-changed">changed</span></td><td>Unchanged structure. Gains the <code>build_graph()</code>/<code>graph_weight()</code> export and a set of llama.cpp alignment fixes that also improve <code>convert()</code> (§6.3).</td></tr>
+  <tr><td>Graph emitter</td><td>openvino (plugin)</td><td><span class="pill st-new">new</span></td><td><code>GgufGraph</code> × {tokens, KV slots, output rows} → <code>ggml_cgraph</code>.</td></tr>
+  <tr><td>ggml model runtime (<code>GgmlModel</code>)</td><td>openvino (plugin)</td><td><span class="pill st-moved">moved</span></td><td>Backend, weight upload, buffers, compute, input/output access. It moved from the loader library into the plugin.</td></tr>
+  <tr><td>Runners, GraphSet</td><td>openvino (plugin)</td><td><span class="pill st-changed">changed</span></td><td>Same interfaces. Graphs come from the emitter, and the one-token graph also comes in smaller KV windows.</td></tr>
+  <tr><td>cgraph loader, JSON parser</td><td>openvino</td><td><span class="pill st-gone">removed</span></td><td>No artifacts to parse.</td></tr>
+  <tr><td>Whisper, DiT, encoder, VLM runners</td><td>openvino (plugin)</td><td><span class="pill st-gone">removed</span></td><td>They only ran dumped graphs (§11).</td></tr>
+  <tr><td>ggml-cgraph-generator</td><td>separate repository</td><td><span class="pill st-gone">not used</span></td><td>No offline step.</td></tr>
+</table>
+
+<!-- ================================================================================== -->
+<h2 id="genai">5. GenAI and OpenVINO</h2>
+
+<figure id="fig3">
+<svg class="d" viewBox="0 0 1000 700" role="img" aria-label="Sequence: compile and generate">
+  <rect class="b-white" x="20" y="14" width="100" height="40" rx="5"/>
+  <text class="tt" x="70" y="39" text-anchor="middle">Application</text>
+  <rect class="b-genai" x="160" y="14" width="140" height="40" rx="5"/>
+  <text class="tt" x="230" y="39" text-anchor="middle">GenAI pipeline</text>
+  <rect class="b-ov" x="340" y="14" width="120" height="40" rx="5"/>
+  <text class="tt" x="400" y="39" text-anchor="middle">ov::Core</text>
+  <rect class="b-ov" x="500" y="14" width="140" height="40" rx="5"/>
+  <text class="tt" x="570" y="39" text-anchor="middle">GGML plugin</text>
+  <rect class="b-ov" x="690" y="14" width="140" height="40" rx="5"/>
+  <text class="tt" x="760" y="39" text-anchor="middle">GGUF frontend</text>
+  <rect class="b-ggml" x="860" y="14" width="120" height="40" rx="5"/>
+  <text class="tt" x="920" y="39" text-anchor="middle">ggml backend</text>
+  <path class="ll" d="M70,54 V690"/>
+  <path class="ll" d="M230,54 V690"/>
+  <path class="ll" d="M400,54 V690"/>
+  <path class="ll" d="M570,54 V690"/>
+  <path class="ll" d="M760,54 V690"/>
+  <path class="ll" d="M920,54 V690"/>
+
+  <rect x="4" y="63" width="122" height="17" fill="#ffffff"/>
+  <text class="tg" x="8" y="76">COMPILE · ONCE</text>
+  <text class="ts" x="76" y="92">LLMPipeline("model.gguf", "GGML", props)</text>
+  <path class="a" d="M70,98 H227" marker-end="url(#ah)"/>
+  <rect class="b-wgenai" x="236" y="106" width="300" height="24" rx="4"/>
+  <text class="ts" x="244" y="122">Tokenizer(model.gguf): tokenizer models from GGUF metadata</text>
+  <text class="ts" x="236" y="148">compile_model("model.gguf", "GGML", props)</text>
+  <path class="a" d="M230,154 H397" marker-end="url(#ah)"/>
+  <text class="ts" x="406" y="172">compile_model(path, props)</text>
+  <path class="a" d="M400,178 H567" marker-end="url(#ah)"/>
+  <text class="ts" x="576" y="196">build_graph(path)</text>
+  <path class="a" d="M570,202 H757" marker-end="url(#ah)"/>
+  <rect class="b-wov" x="766" y="210" width="226" height="36" rx="4"/>
+  <text class="ts" x="774" y="225">registry → builder → GgufOps, each</text>
+  <text class="ts" x="774" y="239">translated to OpenVINO eagerly</text>
+  <text class="ts" x="600" y="256">shared_ptr&lt;const GgufGraph&gt;</text>
+  <path class="a-d" d="M760,262 H573" marker-end="url(#ah)"/>
+  <text class="ts" x="576" y="280">backend init · GGUF tensors → buffers</text>
+  <path class="a" d="M570,286 H917" marker-end="url(#ah)"/>
+  <rect class="b-wov" x="578" y="296" width="176" height="48" rx="4"/>
+  <text class="ts" x="586" y="311">emit static ggml graphs:</text>
+  <text class="ts" x="586" y="325">T=1 × context, T=64 prefill,</text>
+  <text class="ts" x="586" y="339">T=1 windows 512, 1024, …</text>
+  <text class="ts" x="240" y="362">CompiledModel (signature: input_ids … → logits)</text>
+  <path class="a-d" d="M570,368 H233" marker-end="url(#ah)"/>
+  <text class="ts" x="236" y="388">create_infer_request()</text>
+  <path class="a" d="M230,394 H567" marker-end="url(#ah)"/>
+  <rect class="b-wov" x="578" y="402" width="200" height="36" rx="4"/>
+  <text class="ts" x="586" y="417">own runner and fresh KV caches,</text>
+  <text class="ts" x="586" y="431">weights shared with the compile</text>
+
+  <rect x="4" y="453" width="160" height="17" fill="#ffffff"/>
+  <text class="tg" x="8" y="466">GENERATE · PER CALL</text>
+  <text class="ts" x="76" y="484">generate(prompt, config)</text>
+  <path class="a" d="M70,490 H227" marker-end="url(#ah)"/>
+  <rect class="b-wgenai" x="236" y="498" width="150" height="24" rx="4"/>
+  <text class="ts" x="244" y="514">chat template · tokenize</text>
+  <text class="ts" x="236" y="540">infer(): input_ids [1, P] · attention_mask · position_ids · beam_idx</text>
+  <path class="a" d="M230,546 H567" marker-end="url(#ah)"/>
+  <rect class="b-wov" x="578" y="554" width="176" height="48" rx="4"/>
+  <text class="ts" x="586" y="569">split into passes (64, …, 1),</text>
+  <text class="ts" x="586" y="583">write inp_tokens, inp_pos,</text>
+  <text class="ts" x="586" y="597">masks, kv_idx</text>
+  <text class="ts" x="764" y="604">graph_compute</text>
+  <path class="a" d="M754,610 H917" marker-end="url(#ah)"/>
+  <text class="ts" x="240" y="628">logits [1, 1, vocab]: the last row only</text>
+  <path class="a-d" d="M570,634 H233" marker-end="url(#ah)"/>
+  <rect class="b-wgenai" x="236" y="642" width="300" height="22" rx="4"/>
+  <text class="ts" x="244" y="657">sample · next step with input_ids [1, 1] · stop</text>
+  <text class="ts" x="76" y="680">text (detokenized, streamed)</text>
+  <path class="a-d" d="M230,686 H73" marker-end="url(#ah)"/>
+</svg>
+<figcaption><b>Figure 3. Compile and generate.</b> GenAI never sees an <code>ov::Model</code> on this path: it compiles the file, creates one infer request and drives it with the inputs of a stateful OpenVINO LLM. The plugin's runner turns each call into ggml passes. The paged variant has the same shape, with GenAI's paged-attention inputs instead (§5.3).</figcaption>
+</figure>
+
+<h3>5.1 Routing in GenAI</h3>
+<p>Both <code>LLMPipeline</code> path constructors start with one check: <code>device == "GGML"</code> and the path is a GGUF file. Then GenAI builds the pipeline from a compiled model:</p>
+<pre><code>auto properties = extract_attention_backend(user_properties).first;
+extract_extensions_to_core(properties);
+properties = gguf_utils::extract_gguf_properties(properties).rest;   // GGUF reader options do not apply
+if (explicitly_requires_paged_attention(user_properties)) {           // e.g. a SchedulerConfig
+    auto [device_properties, scheduler_config] = extract_scheduler_config(properties, latency_oriented_config());
+    device_properties["GGML_PAGED"] = "YES";
+    auto compiled = core.compile_model(models_path, "GGML", device_properties);
+    return std::make_unique&lt;ContinuousBatchingAdapter&gt;(compiled, tokenizer, scheduler_config, GenerationConfig{});
+}
+auto compiled = core.compile_model(models_path, "GGML", properties);
+return std::make_unique&lt;StatefulLLMPipeline&gt;(compiled.create_infer_request(), tokenizer);</code></pre>
+<ul>
+  <li>The tokenizer is GenAI's usual GGUF tokenizer: tokenizer and detokenizer models built from the file's <code>tokenizer.*</code> metadata, run by OpenVINO's CPU plugin. The chat template also comes from the file.</li>
+  <li>Not used on this path: the frontend's <code>convert()</code>, <code>adapt_to_genai</code>, the GGUF reader properties, and GenAI's model transformations.</li>
+  <li>Any other device: unchanged (<code>create_from_gguf</code> → frontend <code>convert()</code> → <code>adapt_to_genai</code> → compile).</li>
+</ul>
+
+<h3>5.2 The stateful contract</h3>
+<table>
+  <tr><th>Port</th><th>Type / shape</th><th>What the runner does with it</th></tr>
+  <tr><td><code>input_ids</code> (or <code>inputs_embeds</code>)</td><td>i64 [1, n] (f32 [1, n, hidden])</td><td>Rows to process this call. Batch 1 only; batches and beam search need the paged runner.</td></tr>
+  <tr><td><code>attention_mask</code></td><td>i64 [1, past + n]</td><td>Its length gives the kept history. A shorter history than the cache holds rewinds it (chat history reuse); recurrent models can only restart.</td></tr>
+  <tr><td><code>position_ids</code></td><td>i64 [1, n]</td><td>RoPE positions; <code>past + i</code> when absent.</td></tr>
+  <tr><td><code>beam_idx</code></td><td>i32 [1]</td><td>Must be 0: the stateful runner holds one sequence.</td></tr>
+  <tr><td><code>logits</code></td><td>f32 [1, 1, vocab]</td><td>The last row only, as after GenAI's slice-before-matmul.</td></tr>
+  <tr><td>state</td><td>one <code>IVariableState</code></td><td>Reset clears the sequence; the KV cache itself lives in ggml buffers.</td></tr>
+</table>
+<p>Past the KV capacity, a sequence wraps around the cache like llama.cpp's <code>--ctx-shift</code>: the oldest positions are evicted and masked out. Recurrent models (Qwen3.5) fold every token into a state, so they stop at the context instead.</p>
+
+<h3>5.3 The paged contract</h3>
+<p>With <code>GGML_PAGED=YES</code> the compiled model has GenAI's paged-attention ports: <code>input_ids</code>, <code>position_ids</code>, <code>past_lens</code>, <code>subsequence_begins</code>, <code>block_indices</code> and a <code>key_cache.0</code>/<code>value_cache.0</code> pair → <code>logits</code>. GenAI's scheduler and block manager run unchanged. The runner maps GenAI block <i>b</i> to cache slots [(b+1)·32, (b+2)·32). It packs the scheduled tokens of all sequences into rows of one pass, each row attending to its own sequence's slots. <code>key_cache.0</code> carries block ids, so the runner sees GenAI's copy-on-write forks and copies those slots. The compiled model reports <code>KV_CACHE_MAX_BLOCKS</code>, so the scheduler never hands out a block beyond the ggml cache.</p>
+
+<h3>5.4 Properties</h3>
+<table>
+  <tr><th>Property</th><th>Values</th><th>Notes</th></tr>
+  <tr><td><code>GGML_BACKEND</code></td><td><code>CPU</code>, <code>Vulkan0</code>, … (empty: GPU, then integrated GPU, then CPU)</td><td>ggml device name.</td></tr>
+  <tr><td><code>GGML_CONTEXT_SIZE</code></td><td>KV slots</td><td>Default: min(GGUF <code>context_length</code>, 4096).</td></tr>
+  <tr><td><code>GGML_PREFILL_BUCKETS</code></td><td><code>"64"</code> (default), <code>"16,64"</code>, <code>""</code></td><td>Token counts of the extra prefill graphs. Paged mode caps them at 32 (one KV block); recurrent models get none.</td></tr>
+  <tr><td><code>GGML_PAGED</code></td><td><code>YES</code> / <code>NO</code></td><td>Set by GenAI when paged attention is requested.</td></tr>
+  <tr><td><code>GGML_WEIGHTS</code>, <code>GGML_BUCKETS</code>, <code>GGML_CROSS</code></td><td>—</td><td>Removed. Passing them is an error that points at compiling the <code>.gguf</code>.</td></tr>
+</table>
+<p class="small">Read-only: <code>GGML_KV_CAPACITY</code> (stateful) and <code>KV_CACHE_MAX_BLOCKS</code> (paged). Debug environment variables: <code>GGML_TRACE_EMIT=1</code> (print every emitted op) and <code>GGML_NO_KV_WINDOWS=1</code>.</p>
+
+<!-- ================================================================================== -->
+<h2 id="frontend">6. The GGUF frontend: one builder, two consumers</h2>
+
+<figure id="fig4">
+<svg class="d" viewBox="0 0 1000 470" role="img" aria-label="GGUF frontend internals">
+  <rect class="b-file" x="20" y="20" width="280" height="44" rx="5"/>
+  <text class="tt" x="160" y="40" text-anchor="middle">model.gguf (or split files)</text>
+  <text class="ts" x="160" y="56" text-anchor="middle">metadata · tensor table · tokenizer</text>
+  <path class="a" d="M160,64 V77" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="80" width="280" height="50" rx="5"/>
+  <text class="tt" x="160" y="100" text-anchor="middle">load_gguf_builder(file, registry)</text>
+  <text class="ts" x="160" y="118" text-anchor="middle">metadata, weight table (GgufWeightTable)</text>
+  <path class="a" d="M160,130 V143" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="146" width="280" height="60" rx="5"/>
+  <text class="tt" x="160" y="166" text-anchor="middle">architecture registry</text>
+  <text class="ts" x="160" y="184" text-anchor="middle">general.architecture → builder, RoPE mode</text>
+  <text class="ts" x="160" y="199" text-anchor="middle">llama, qwen*, gemma*, phi3, gpt-oss, granite, …</text>
+  <path class="a" d="M160,206 V219" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="222" width="280" height="76" rx="5"/>
+  <text class="tt" x="160" y="242" text-anchor="middle">architecture builder</text>
+  <text class="ts" x="160" y="260" text-anchor="middle">DecoderBuilder + blocks: attention, FFN,</text>
+  <text class="ts" x="160" y="275" text-anchor="middle">MoE, Gated DeltaNet, per-layer embeddings</text>
+  <text class="ts" x="160" y="290" text-anchor="middle">parameters from the GGUF metadata</text>
+  <path class="a" d="M160,298 V311" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="314" width="280" height="62" rx="5"/>
+  <text class="tt" x="160" y="334" text-anchor="middle">GraphEmitter</text>
+  <text class="ts" x="160" y="352" text-anchor="middle">add_input · add_weight · add_op (GgufOp)</text>
+  <text class="ts" x="160" y="367" text-anchor="middle">each op also translated to OpenVINO nodes</text>
+  <path class="a" d="M160,376 V389" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="392" width="280" height="66" rx="5"/>
+  <text class="tt" x="160" y="412" text-anchor="middle">GgufGraph</text>
+  <text class="ts" x="160" y="430" text-anchor="middle">GGML-vocabulary ops, OpenVINO conventions</text>
+  <text class="ts" x="160" y="446" text-anchor="middle">values: each tensor's ov::Output</text>
+  <path class="a" d="M300,425 H327" marker-end="url(#ah)"/>
+
+  <rect class="b-white" x="330" y="146" width="300" height="312" rx="6"/>
+  <text class="tt" x="480" y="166" text-anchor="middle">GgufGraph (dev API struct)</text>
+  <text class="tm" x="342" y="190">nodes: vector&lt;GgufOp&gt;</text>
+  <text class="tm" x="356" y="206">op_type "GGML_OP_MUL_MAT", …</text>
+  <text class="tm" x="356" y="222">name, input_names, output_name</text>
+  <text class="tm" x="356" y="238">op_case, attributes (typed)</text>
+  <text class="tm" x="342" y="262">model_inputs: inp_tokens, inp_pos,</text>
+  <text class="tm" x="356" y="278">inp_out_ids, inp_kv_idx,</text>
+  <text class="tm" x="356" y="294">self_kq_mask(_swa), cache_k/v_l*</text>
+  <text class="tm" x="342" y="318">model_output_names: logits</text>
+  <text class="tm" x="342" y="342">recurrent_states: conv / ssm</text>
+  <text class="tm" x="342" y="366">rope_config · swa_window_size</text>
+  <text class="tm" x="342" y="390">tokenizer_config (tokenizer.*)</text>
+  <text class="tm" x="342" y="414">values: name → ov::Output</text>
+  <text class="tm" x="356" y="430">(rank, static dims)</text>
+
+  <path class="a" d="M630,190 H645 V120 H657" marker-end="url(#ah)"/>
+  <path class="a-b" d="M630,400 H645 V350 H657" marker-end="url(#ahb)"/>
+
+  <rect class="b-ext" x="660" y="20" width="320" height="200" rx="6"/>
+  <text class="tt" x="820" y="40" text-anchor="middle">convert() · existing, unchanged</text>
+  <rect class="b-white" x="672" y="52" width="296" height="36" rx="4"/>
+  <text x="820" y="74" text-anchor="middle">GgufBuilderDecoder → TranslateSession</text>
+  <rect class="b-white" x="672" y="96" width="296" height="36" rx="4"/>
+  <text x="820" y="118" text-anchor="middle">op translators (src/op/*) → ov::Model</text>
+  <rect class="b-white" x="672" y="140" width="296" height="36" rx="4"/>
+  <text x="820" y="162" text-anchor="middle">adapt_to_genai → stateful GenAI models</text>
+  <path class="a" d="M820,88 V93" marker-end="url(#ah)"/>
+  <path class="a" d="M820,132 V137" marker-end="url(#ah)"/>
+  <text class="ts" x="820" y="200" text-anchor="middle">compiled on CPU / GPU / NPU</text>
+
+  <rect class="b-ov" x="660" y="240" width="320" height="218" rx="6"/>
+  <text class="tt" x="820" y="260" text-anchor="middle">build_graph() · graph_weight()  (dev API, new)</text>
+  <text class="tm" x="820" y="290" text-anchor="middle">build_graph(path | paths)</text>
+  <text class="ts" x="820" y="306" text-anchor="middle">→ shared_ptr&lt;const GgufGraph&gt;</text>
+  <text class="tm" x="820" y="334" text-anchor="middle">graph_weight(op)</text>
+  <text class="ts" x="820" y="350" text-anchor="middle">→ GGUF source name, shape, qtype,</text>
+  <text class="ts" x="820" y="365" text-anchor="middle">native tensor or generated constant</text>
+  <text class="ts" x="820" y="392" text-anchor="middle">no ov::Model is assembled</text>
+  <text x="820" y="420" text-anchor="middle">→ GGML plugin (emitter)</text>
+  <text class="ts" x="820" y="440" text-anchor="middle">convert() does not change</text>
+</svg>
+<div class="legend"><span class="lg-ov">frontend code used by both paths, or new</span><span class="lg-ext">existing path, unchanged</span><span class="lg-file">file</span></div>
+<figcaption><b>Figure 4. One builder, two consumers.</b> The builder turns the GGUF metadata into a <code>GgufGraph</code>, a topologically ordered list of ops in the GGML vocabulary. <code>convert()</code> translates it into an <code>ov::Model</code> for CPU, GPU and NPU. The new <code>build_graph()</code> returns it as it is, and the GGML plugin emits ggml from it.</figcaption>
+</figure>
+
+<h3>6.1 What the builder graph is</h3>
+<ul>
+  <li><b>Ops:</b> GGML op names (<code>GGML_OP_MUL_MAT</code>, <code>GGML_OP_ROPE</code>, <code>GGML_OP_FLASH_ATTN_EXT</code>, <code>GGML_GLU_OP_SWIGLU</code>, …) with typed attributes and an <code>op_case</code> for variants. The structure follows llama.cpp's model graphs, which the builder names as its ground truth.</li>
+  <li><b>Conventions are OpenVINO's:</b> shapes in OpenVINO order (the reverse of ggml's <code>ne</code>), OpenVINO ranks, and attributes the OpenVINO translators read: <code>RESHAPE{reshape_target, special_zero}</code>, <code>VIEW{view_slice}</code>, <code>TRANSPOSE{perm}</code>, <code>SOFT_MAX{softmax_axis}</code>. The token, KV and output-row dimensions of the model inputs are dynamic.</li>
+  <li><b>Inputs carry llama.cpp's names and meaning:</b> <code>inp_tokens</code>, <code>inp_pos</code>, <code>inp_out_ids</code>, <code>inp_kv_idx</code>, <code>self_kq_mask(_swa)</code>, per-layer <code>cache_k_l*</code>/<code>cache_v_l*</code> written by <code>SET_ROWS</code>, and recurrent <code>conv/ssm</code> states. The output is <code>logits</code>. These are the inputs the plugin's runners already drove for the dumped graphs.</li>
+  <li><b>Weights</b> are <code>GGML_OP_NONE</code> leaves named by GGUF tensor. <code>graph_weight()</code> tells whether a leaf is the native tensor or a constant the builder generated (for example a scaled or reshaped copy).</li>
+  <li><b>Eager translation:</b> the builder translates each op to OpenVINO as it adds it, so <code>GgufGraph::values</code> holds every tensor's <code>ov::Output</code>. The plugin reads ranks and static dimensions from it.</li>
+</ul>
+
+<h3>6.2 The export</h3>
+<pre><code>// src/frontends/gguf/dev_api/openvino/frontend/gguf/builder/gguf_graph.hpp (moved from src/builder/)
+GGUF_FRONTEND_API std::shared_ptr&lt;const GgufGraph&gt; build_graph(const std::filesystem::path&amp; file);
+GGUF_FRONTEND_API std::shared_ptr&lt;const GgufGraph&gt; build_graph(const std::vector&lt;std::filesystem::path&gt;&amp; files);
+struct GgufGraphWeight { std::string source_name; ov::Shape shape; int qtype = 0; bool native = true; ov::Tensor data; };
+GGUF_FRONTEND_API GgufGraphWeight graph_weight(const GgufOp&amp; op);
+
+// build_graph.cpp: the same builder and registry convert() uses
+return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</code></pre>
+<p>The dev API carries no compatibility promise, and the builder changes quickly (nine frontend commits in the eleven days before the branch). The plugin therefore fails at compile time, naming the op, whenever it meets an op, op case or attribute it does not emit, and it checks every static dimension it derives against the builder's recorded shape.</p>
+
+<h3>6.3 Frontend fixes made for parity</h3>
+<p>Running the builder graph on ggml and comparing it with llama.cpp exposed differences in the builder itself. Each fix follows llama.cpp, and each changes <code>convert()</code> results too: they correct the models on every device.</p>
+<table>
+  <tr><th>Fix</th><th>Models</th><th>Effect</th></tr>
+  <tr><td>Register <code>granite</code> and <code>exaone</code>; Granite's logit scale is a divisor (like MiniCPM); Granite without RoPE is rejected</td><td>granite-4.0 ×3, granite-3.2, EXAONE-3.5</td><td>Newly supported.</td></tr>
+  <tr><td>LongRoPE: the short-context factors as RoPE frequency factors, and <code>rope.scaling.attn_factor</code></td><td>Phi-3.5, Phi-4</td><td>Their RoPE was wrong before.</td></tr>
+  <tr><td><code>phi3</code> ignores <code>attention.sliding_window</code>, as llama.cpp does</td><td>Phi-3.5, Phi-4</td><td>The GGUFs carry 262144, which made every other layer a sliding-window layer, and those skip the LongRoPE factors.</td></tr>
+  <tr><td>Q scaled before the attention for phi3 and Gemma 1–3</td><td>Phi-3, gemma-3</td><td>Mathematically equal; rounds like llama.cpp. <code>convert()</code> gains one Multiply on Q.</td></tr>
+  <tr><td>Gemma 4 per-layer inputs: llama.cpp's folded scales (1/√2 into the token scale and the norm weight, 1/√n_embd into the norm epsilon)</td><td>gemma-4 E2B, E4B</td><td>Mathematically equal; the unfolded form alone gave logits cosine 0.992 / 0.980 against llama.cpp.</td></tr>
+</table>
+
+<!-- ================================================================================== -->
+<h2 id="plugin">7. The GGML plugin</h2>
+
+<figure id="fig5">
+<svg class="d" viewBox="0 0 1000 520" role="img" aria-label="Plugin compile pipeline">
+  <rect class="b-ov" x="20" y="16" width="420" height="44" rx="5"/>
+  <text class="tt" x="230" y="34" text-anchor="middle">compile_model("model.gguf", "GGML", props)</text>
+  <text class="ts" x="230" y="51" text-anchor="middle">the path overload; an ov::Model is rejected</text>
+  <path class="a" d="M230,60 V69" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="72" width="420" height="44" rx="5"/>
+  <text class="tt" x="230" y="90" text-anchor="middle">RunnerConfig::parse</text>
+  <text class="ts" x="230" y="107" text-anchor="middle">GGML_BACKEND · GGML_CONTEXT_SIZE · GGML_PREFILL_BUCKETS · GGML_PAGED</text>
+  <path class="a" d="M230,116 V125" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="128" width="420" height="44" rx="5"/>
+  <text class="tt" x="230" y="146" text-anchor="middle">weights_key = canonical path | backend</text>
+  <text class="ts" x="230" y="163" text-anchor="middle">a live compile of the same file reuses its graph and upload</text>
+  <path class="a" d="M230,172 V181" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="184" width="420" height="44" rx="5"/>
+  <text class="tt" x="230" y="202" text-anchor="middle">ov::frontend::gguf::build_graph(path)</text>
+  <text class="ts" x="230" y="219" text-anchor="middle">skipped when reusing; one GgufGraph for all graphs</text>
+  <path class="a" d="M230,228 V237" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="240" width="420" height="70" rx="5"/>
+  <text class="tt" x="230" y="258" text-anchor="middle">GgmlModel::from_gguf(graph, path, backend, {1, n_kv, 1})</text>
+  <text class="ts" x="230" y="276" text-anchor="middle">init backend · upload every GGUF tensor (quantized, by name)</text>
+  <text class="ts" x="230" y="291" text-anchor="middle">Emitter → static ggml_cgraph · allocate KV caches and inputs</text>
+  <text class="ts" x="230" y="304" text-anchor="middle">ops the backend lacks go to CPU through ggml_backend_sched</text>
+  <path class="a" d="M230,310 V319" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="322" width="420" height="44" rx="5"/>
+  <text class="tt" x="230" y="340" text-anchor="middle">make_runner: DecoderRunner | PagedDecoderRunner</text>
+  <text class="ts" x="230" y="357" text-anchor="middle">a graph with inp_kv_idx is a causal decoder; GGML_PAGED picks paged</text>
+  <path class="a" d="M230,366 V375" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="378" width="420" height="58" rx="5"/>
+  <text class="tt" x="230" y="396" text-anchor="middle">GraphSet</text>
+  <text class="ts" x="230" y="413" text-anchor="middle">prefill buckets: from_gguf(base, {64, n_kv, 1}) · paged: ≤ 32 rows</text>
+  <text class="ts" x="230" y="428" text-anchor="middle">decode windows: from_gguf(base, {1, 512 | 1024 | …, 1})</text>
+  <path class="a" d="M230,436 V445" marker-end="url(#ah)"/>
+  <rect class="b-ov" x="20" y="448" width="420" height="58" rx="5"/>
+  <text class="tt" x="230" y="466" text-anchor="middle">CompiledModel · InferRequest</text>
+  <text class="ts" x="230" y="483" text-anchor="middle">signature from the runner (input_ids … → logits)</text>
+  <text class="ts" x="230" y="498" text-anchor="middle">each request: make_runner over the upload, fresh caches</text>
+
+  <rect class="b-white" x="470" y="16" width="510" height="110" rx="6"/>
+  <text class="tt" x="486" y="36">Properties</text>
+  <text class="tm" x="486" y="56">GGML_BACKEND</text>
+  <text class="ts" x="640" y="56">CPU | Vulkan0 | … (auto: GPU, then iGPU, then CPU)</text>
+  <text class="tm" x="486" y="72">GGML_CONTEXT_SIZE</text>
+  <text class="ts" x="640" y="72">KV slots; default min(context_length, 4096)</text>
+  <text class="tm" x="486" y="88">GGML_PREFILL_BUCKETS</text>
+  <text class="ts" x="640" y="88">"64" (default) | "16,64" | "" (none)</text>
+  <text class="tm" x="486" y="104">GGML_PAGED</text>
+  <text class="ts" x="640" y="104">YES: GenAI's continuous batching ports</text>
+  <text class="ts" x="486" y="120">removed, and an error now: GGML_WEIGHTS · GGML_BUCKETS · GGML_CROSS</text>
+
+  <rect class="b-white" x="470" y="240" width="510" height="126" rx="6"/>
+  <text class="tt" x="486" y="260">Memory</text>
+  <text class="ts" x="486" y="280">weights: one upload per (file, backend), held through weak references</text>
+  <text class="ts" x="486" y="295">  and shared by every graph, compiled model and infer request</text>
+  <text class="ts" x="486" y="313">KV caches: one set per runner; the graphs of a runner share it</text>
+  <text class="ts" x="486" y="328">  (CacheMode::Shared); each infer request gets its own (CacheMode::Fresh)</text>
+  <text class="ts" x="486" y="346">compute buffers: one per graph</text>
+  <text class="ts" x="486" y="361">the compiled model's template runner also holds an unused cache set (§11)</text>
+
+  <rect class="b-white" x="470" y="378" width="510" height="128" rx="6"/>
+  <text class="tt" x="486" y="398">Fails at compile time, with a name</text>
+  <text class="ts" x="486" y="418">an op, op case or attribute the emitter does not handle</text>
+  <text class="ts" x="486" y="436">a graph input no runner binds</text>
+  <text class="ts" x="486" y="454">a derived static dim that disagrees with the builder's shape</text>
+  <text class="ts" x="486" y="472">out of device memory: names the slot count and GGML_CONTEXT_SIZE</text>
+  <text class="ts" x="486" y="490">removed artifact-era properties</text>
+</svg>
+<figcaption><b>Figure 5. Compile pipeline.</b> One builder graph and one weight upload feed every ggml graph of a compiled model. A second compile of the same file on the same backend reuses both while the first is alive.</figcaption>
+</figure>
+
+<h3>7.1 The emitter</h3>
+<p>The emitter walks <code>GgufGraph::nodes</code> in order and emits one or more ggml calls per op. It builds a graph of one static shape, <code>GraphShape{tokens, n_kv, outputs}</code>, which fixes the dynamic dimensions; the shape comes from the runner configuration, not from a file.</p>
+
+<figure id="fig6">
+<svg class="d" viewBox="0 0 1000 320" role="img" aria-label="Emitter conventions">
+  <text class="tg" x="20" y="24">ONE TENSOR, TWO CONVENTIONS</text>
+  <text class="ts" x="70" y="50" text-anchor="middle">axis 0</text>
+  <text class="ts" x="140" y="50" text-anchor="middle">axis 1</text>
+  <text class="ts" x="210" y="50" text-anchor="middle">axis 2</text>
+  <text class="ts" x="280" y="50" text-anchor="middle">axis 3</text>
+  <rect class="b-ov" x="40" y="58" width="60" height="34" rx="4"/>
+  <text x="70" y="80" text-anchor="middle">1</text>
+  <rect class="b-ov" x="110" y="58" width="60" height="34" rx="4"/>
+  <text x="140" y="80" text-anchor="middle">1</text>
+  <rect class="b-ov" x="180" y="58" width="60" height="34" rx="4"/>
+  <text x="210" y="80" text-anchor="middle">T</text>
+  <rect class="b-ov" x="250" y="58" width="60" height="34" rx="4"/>
+  <text x="280" y="80" text-anchor="middle">n_embd</text>
+  <text class="ts" x="330" y="80">builder: [1, 1, T, n_embd], rank 4</text>
+  <path class="a" d="M280,92 L70,166" marker-end="url(#ah)"/>
+  <path class="a" d="M210,92 L140,166" marker-end="url(#ah)"/>
+  <path class="a" d="M140,92 L210,166" marker-end="url(#ah)"/>
+  <path class="a" d="M70,92 L280,166" marker-end="url(#ah)"/>
+  <rect class="b-ggml" x="40" y="170" width="60" height="34" rx="4"/>
+  <text x="70" y="192" text-anchor="middle">n_embd</text>
+  <rect class="b-ggml" x="110" y="170" width="60" height="34" rx="4"/>
+  <text x="140" y="192" text-anchor="middle">T</text>
+  <rect class="b-ggml" x="180" y="170" width="60" height="34" rx="4"/>
+  <text x="210" y="192" text-anchor="middle">1</text>
+  <rect class="b-ggml" x="250" y="170" width="60" height="34" rx="4"/>
+  <text x="280" y="192" text-anchor="middle">1</text>
+  <text class="ts" x="330" y="192">ggml: ne = [n_embd, T, 1, 1]</text>
+  <text class="ts" x="70" y="222" text-anchor="middle">ne[0]</text>
+  <text class="ts" x="140" y="222" text-anchor="middle">ne[1]</text>
+  <text class="ts" x="210" y="222" text-anchor="middle">ne[2]</text>
+  <text class="ts" x="280" y="222" text-anchor="middle">ne[3]</text>
+  <text x="40" y="252">OpenVINO axis a of a rank-r value is ggml dim d = r − 1 − a; ne[d] = 1 for d ≥ r.</text>
+  <text class="ts" x="40" y="270">Ranks above 4 are allowed when the extra leading axes are 1. The rank comes from GgufGraph::values;</text>
+  <text class="ts" x="40" y="285">attribute axes (reshape targets, view slices, permutations, softmax axes) are mapped with it.</text>
+  <text class="ts" x="40" y="300">Exception: CONCAT's concat_axis is already a ggml dim.</text>
+
+  <text class="tg" x="560" y="24">MODEL INPUTS, AS LLAMA.CPP LAYS THEM OUT</text>
+  <rect class="b-white" x="560" y="36" width="420" height="200" rx="6"/>
+  <text class="tm" x="574" y="58">inp_tokens</text>
+  <text class="tm" x="704" y="58">I32 [T]</text>
+  <text class="tm" x="574" y="78">inp_pos</text>
+  <text class="tm" x="704" y="78">I32 [T] ([4T] for M-RoPE)</text>
+  <text class="tm" x="574" y="98">inp_out_ids</text>
+  <text class="tm" x="704" y="98">I32 [N]</text>
+  <text class="tm" x="574" y="118">inp_kv_idx</text>
+  <text class="tm" x="704" y="118">I64 [T] cache rows to write</text>
+  <text class="tm" x="574" y="138">self_kq_mask</text>
+  <text class="tm" x="704" y="138">F16 [KV, T] 0 / −inf</text>
+  <text class="tm" x="574" y="158">cache_k/v_l*</text>
+  <text class="tm" x="704" y="158">F16 [head·n_head_kv, KV]</text>
+  <text class="tm" x="574" y="178">conv/ssm states</text>
+  <text class="tm" x="704" y="178">F32, recurrent models</text>
+  <text class="tm" x="574" y="198">logits</text>
+  <text class="tm" x="704" y="198">F32 [vocab, N]</text>
+  <text class="ts" x="574" y="222">caches and states persist across calls; the runner writes the rest</text>
+  <text class="ts" x="560" y="262">GraphShape {T tokens, KV slots, N output rows} fixes the dynamic dims.</text>
+  <text class="ts" x="560" y="278">Every other static dim is derived op by op and checked against the</text>
+  <text class="ts" x="560" y="293">builder's recorded ov::Output; a mismatch fails the compile.</text>
+</svg>
+<figcaption><b>Figure 6. The emitter's two conventions.</b> Every value is a ggml tensor plus its OpenVINO rank. The model inputs take llama.cpp's types and layouts, which are what the runners write and what ggml's kernels (for example flash attention's F16 mask) expect.</figcaption>
+</figure>
+
+<h4>Op mapping</h4>
+<table>
+  <tr><th style="width:26%">Builder op (attributes)</th><th style="width:32%">ggml</th><th>Notes</th></tr>
+  <tr><td><code>GET_ROWS</code></td><td><code>ggml_get_rows</code></td><td>op case 10: per-expert column; shared rows for expert scales.</td></tr>
+  <tr><td><code>MUL_MAT</code></td><td><code>ggml_mul_mat</code></td><td>A weight the builder concatenated is kept as its parts, one matmul each.</td></tr>
+  <tr><td><code>ADD</code> <code>MUL</code> <code>SUB</code> <code>DIV</code></td><td><code>ggml_add</code>, …</td><td>Broadcasting by operand swap, or <code>ggml_repeat_4d</code> when both sides broadcast.</td></tr>
+  <tr><td><code>RMS_NORM</code> <code>NORM</code> <code>SCALE</code> <code>CLAMP</code></td><td>direct</td><td><code>eps</code>, <code>scale</code>/<code>bias</code>, <code>clamp_min</code>/<code>clamp_max</code>.</td></tr>
+  <tr><td><code>RESHAPE{reshape_target, special_zero}</code></td><td><code>ggml_reshape_4d</code></td><td>OpenVINO Reshape semantics (0 = keep, −1 = infer).</td></tr>
+  <tr><td><code>VIEW{view_slice}</code>, op cases 3, 104, 105</td><td><code>ggml_view_4d</code> or an alias</td><td>104: one layer's slice of the per-layer embeddings; 105: a weight permutation, kept as an alias; a view without a slice (MQA tie-V) is an alias.</td></tr>
+  <tr><td><code>TRANSPOSE</code> <code>PERMUTE{perm}</code></td><td><code>ggml_permute</code></td><td><code>ggml_cont</code> only where the consumer needs contiguous data.</td></tr>
+  <tr><td><code>CONCAT{concat_axis}</code></td><td><code>ggml_concat</code></td><td>The axis is a ggml dim.</td></tr>
+  <tr><td><code>ROPE{rope_config}</code></td><td><code>ggml_rope_ext</code> / <code>ggml_rope_multi</code></td><td>Normal and NeoX; IMRoPE and vision sections; frequency factors as the third input. With LongRoPE, the long factors replace the short ones when the context exceeds <code>n_ctx_orig</code>.</td></tr>
+  <tr><td><code>SET_ROWS</code></td><td><code>ggml_set_rows</code> on 2D views</td><td>Writes this pass's K/V rows at <code>inp_kv_idx</code>.</td></tr>
+  <tr><td><code>FLASH_ATTN_EXT{scale, …}</code></td><td><code>ggml_flash_attn_ext</code></td><td>Q, K, V permuted to ggml's layout; F32 precision; sinks; logit soft cap.</td></tr>
+  <tr><td><code>GLU_OP_*</code>, <code>UNARY_OP_*</code></td><td><code>ggml_geglu</code>, <code>ggml_swiglu</code>, <code>ggml_swiglu_oai</code>, <code>ggml_unary</code></td><td>Split forms; <code>glu_alpha</code>/<code>glu_limit</code> for gpt-oss.</td></tr>
+  <tr><td><code>SOFT_MAX{softmax_axis}</code></td><td><code>ggml_soft_max</code></td><td>Along the given axis.</td></tr>
+  <tr><td><code>TOP_K</code> <code>MUL_MAT_ID</code> <code>ADD_ID</code></td><td><code>ggml_argsort_top_k</code>, <code>ggml_mul_mat_id</code>, <code>ggml_add_id</code></td><td>MoE routing and experts; the routed input reshaped to [k, 1, T].</td></tr>
+  <tr><td><code>SUM_ROWS</code> of a transpose</td><td>row-by-row <code>ggml_add</code></td><td>The expert aggregation, emitted as llama.cpp adds the experts. It also avoids materializing the transpose.</td></tr>
+  <tr><td><code>GATED_DELTA_NET</code> <code>SSM_CONV</code></td><td><code>ggml_gated_delta_net</code>, <code>ggml_ssm_conv</code></td><td>Recurrent layers; the state is written back with <code>ggml_cpy</code>.</td></tr>
+  <tr><td><code>CPY</code> <code>CONT</code> <code>SQR</code> <code>SQRT</code> <code>LOG</code> <code>SIN</code> <code>COS</code> <code>MEAN</code></td><td>direct</td><td></td></tr>
+</table>
+
+<h3>7.2 GraphSet and the runners</h3>
+
+<figure id="fig7">
+<svg class="d" viewBox="0 0 1000 310" role="img" aria-label="Graphs over one KV cache">
+  <text class="tg" x="20" y="24">ONE KV CACHE, SEVERAL GRAPHS (CONTEXT 4096)</text>
+  <rect class="b-scratch" x="60" y="40" width="14" height="30"/>
+  <rect class="b-slots" x="74" y="40" width="866" height="30"/>
+  <text class="ts" x="60" y="86">0</text>
+  <text class="ts" x="72" y="86">S</text>
+  <text class="ts" x="890" y="86">4096</text>
+  <text class="ts" x="150" y="60">usable slots: positions S + index mod capacity (the ring)</text>
+  <text class="ts" x="80" y="100">S scratch slots (largest bucket − 1) take the padding rows of a partial prefill pass</text>
+
+  <rect class="b-ov" x="60" y="114" width="880" height="24" rx="3"/>
+  <text x="70" y="131">T = 1 step graph over the whole context</text>
+  <rect class="b-ov" x="60" y="146" width="110" height="24" rx="3"/>
+  <text class="ts" x="180" y="163">T = 1 window: the first 512 slots</text>
+  <rect class="b-ov" x="60" y="176" width="220" height="24" rx="3"/>
+  <text class="ts" x="290" y="193">T = 1 window: the first 1024 slots</text>
+  <rect class="b-ov" x="60" y="206" width="440" height="24" rx="3"/>
+  <text class="ts" x="510" y="223">T = 1 window: the first 2048 slots</text>
+  <rect class="b-ov" x="60" y="238" width="880" height="24" rx="3"/>
+  <text x="70" y="255">T = 64 prefill graph over the whole context</text>
+  <text class="ts" x="60" y="286">Every graph shares the weights and these caches (CacheMode::Shared). Each pass runs on the smallest graph whose window holds</text>
+  <text class="ts" x="60" y="301">the slots it touches: a short chat decodes on 512 slots, and past 2048 it moves to the full graph. Past the context, the ring wraps.</text>
+</svg>
+<figcaption><b>Figure 7. GraphSet.</b> A decode step attends over its graph's whole window, so the one-token graph also comes in windows of 512, 1024, … slots below the context. They are views of the first slots of the same cache, not copies. Prefill graphs are dominated by the matmuls and keep the full window. <code>GGML_NO_KV_WINDOWS=1</code> turns the windows off.</figcaption>
+</figure>
+
+<ul>
+  <li><b>DecoderRunner</b> (stateful): splits each call into passes (the largest bucket that fits, then one-token steps), writes <code>inp_tokens</code>, <code>inp_pos</code>, the F16 masks and <code>inp_kv_idx</code>, and computes. Recurrent models prefill one token per pass, because padding rows would enter the state.</li>
+  <li><b>PagedDecoderRunner</b>: GenAI's block pool is the ggml cache (§5.3). Its passes compute every row's logits, and its buckets are capped at one KV block (32 rows).</li>
+  <li><b>Per request:</b> every infer request builds its own runner over the compiled model's upload with fresh caches. Requests never share a KV cache, block pool or recurrent state.</li>
+</ul>
+
+<!-- ================================================================================== -->
+<h2 id="numerics">8. Numerics: parity with llama.cpp</h2>
+<p>The builder targets llama.cpp's graphs, the artifact build replays them, and both builds run the same ggml. That makes a strict test possible: with the same token ids and the same graph shapes, the logits must be <b>equal to the bit</b>. "Close" is not evidence. Several real differences below gave cosine similarities between 0.98 and 0.9998.</p>
+<table>
+  <tr><th>What changes the numbers</th><th>Where it showed</th><th>Handling</th></tr>
+  <tr><td>Algebraically equal forms that round differently</td><td>gemma-4 per-layer inputs (cosine 0.992 / 0.980), Q scaling (Phi-3, gemma-3), expert sum order (gpt-oss, 0.99982)</td><td>Follow llama.cpp's form: builder fixes (§6.3) and the <code>SUM_ROWS</code> lowering (§7.1). All are bit-exact now.</td></tr>
+  <tr><td>Batch-size-dependent kernels</td><td>CPU matmul with 64 rows versus 8; Vulkan with 1 row versus 8</td><td>Inherent. With the default 64-token prefill, three models take a different greedy token at a near-tie; with 8-token prefill they match.</td></tr>
+  <tr><td>ggml's CPU flash attention takes a split-KV path with F16 accumulation from 512 slots</td><td>Decode results depend slightly on the KV window</td><td>Inherent; greedy tokens unchanged.</td></tr>
+  <tr><td>llama.cpp computes only the output rows in Gemma 4's shared-KV layers during prefill</td><td>gemma-4 E2B/E4B on Vulkan with 8-token buckets (cosine ≥ 0.99998)</td><td>Bit-exact token by token. Mirroring the pruning is an optional builder change (§13).</td></tr>
+</table>
+
+<!-- ================================================================================== -->
+<h2 id="build">9. Build and packaging</h2>
+
+<figure id="fig8">
+<svg class="d" viewBox="0 0 1000 290" role="img" aria-label="Build and link layering">
+  <text class="tg" x="20" y="24">OPENVINO.GENAI</text>
+  <text class="tg" x="340" y="24">OPENVINO</text>
+  <text class="tg" x="760" y="24">THIRDPARTY/GGML (IN OPENVINO)</text>
+  <rect class="b-genai" x="20" y="36" width="290" height="230" rx="6"/>
+  <text class="tt" x="165" y="58" text-anchor="middle">libopenvino_genai</text>
+  <text class="ts" x="165" y="82" text-anchor="middle">links the OpenVINO runtime only</text>
+  <text class="ts" x="165" y="100" text-anchor="middle">no ggml, no GGML build option</text>
+  <text class="ts" x="165" y="118" text-anchor="middle">GGUF tokenizer: OpenVINO tokenizer models</text>
+  <text class="ts" x="165" y="136" text-anchor="middle">GGML device: compile_model(path)</text>
+  <text class="ts" x="165" y="154" text-anchor="middle">other devices: FrontEndManager → "gguf"</text>
+
+  <rect class="b-ov" x="340" y="36" width="390" height="230" rx="6"/>
+  <rect class="b-wov" x="354" y="68" width="362" height="34" rx="4"/>
+  <text x="535" y="90" text-anchor="middle">openvino (runtime) · ov::Core loads device plugins</text>
+  <rect class="b-wov" x="354" y="112" width="362" height="48" rx="4"/>
+  <text x="535" y="131" text-anchor="middle">openvino_gguf_frontend</text>
+  <text class="ts" x="535" y="148" text-anchor="middle">exports build_graph · graph_weight (GGUF_FRONTEND_API)</text>
+  <rect class="b-wov" x="354" y="170" width="362" height="84" rx="4"/>
+  <text x="535" y="190" text-anchor="middle">openvino_ggml_plugin · device "GGML" (module)</text>
+  <text class="ts" x="535" y="208" text-anchor="middle">links openvino::frontend::gguf, openvino::util,</text>
+  <text class="ts" x="535" y="223" text-anchor="middle">ggml::ggml, ggml::ggml-base (static, hidden visibility)</text>
+  <text class="ts" x="535" y="240" text-anchor="middle">ENABLE_GGML_PLUGIN (needs ENABLE_OV_GGUF_FRONTEND)</text>
+  <path class="a" d="M600,170 V163" marker-end="url(#ah)"/>
+  <path class="a" d="M716,212 H757" marker-end="url(#ah)"/>
+  <path class="a" d="M310,85 H351" marker-end="url(#ah)"/>
+
+  <rect class="b-ggml" x="760" y="36" width="220" height="230" rx="6"/>
+  <text class="tt" x="870" y="58" text-anchor="middle">ggml v0.23.0</text>
+  <text class="ts" x="870" y="82" text-anchor="middle">+ 2 local patches</text>
+  <text class="ts" x="870" y="100" text-anchor="middle">found (ggml_DIR) or fetched</text>
+  <text class="ts" x="870" y="128" text-anchor="middle">CPU backend</text>
+  <text class="ts" x="870" y="146" text-anchor="middle">Vulkan backend</text>
+  <text class="ts" x="870" y="161" text-anchor="middle">ENABLE_GGML_VULKAN (needs glslc)</text>
+  <text class="ts" x="870" y="189" text-anchor="middle">not llama.cpp; no llama.cpp</text>
+  <text class="ts" x="870" y="204" text-anchor="middle">at build or run time</text>
+</svg>
+<figcaption><b>Figure 8. Build and link layering.</b> The plugin is the only component that links ggml, and it keeps the ggml symbols private. It depends on the frontend library for the builder graph. GenAI has no build-time dependency on either.</figcaption>
+</figure>
+
+<table>
+  <tr><th>Option</th><th>Default</th><th>Notes</th></tr>
+  <tr><td><code>ENABLE_GGML_PLUGIN</code></td><td>OFF</td><td>Replaces <code>ENABLE_GGML_CGRAPH_LOADER</code>. Requires <code>ENABLE_OV_GGUF_FRONTEND</code>.</td></tr>
+  <tr><td><code>ENABLE_GGML_VULKAN</code></td><td>ON when the plugin is on</td><td>Needs the Vulkan SDK (glslc).</td></tr>
+</table>
+<p>Step-by-step build and run instructions: <a href="https://github.com/taste1981/ov_ggml/blob/main/BUILD_GGUF_RUNTIME.md">BUILD_GGUF_RUNTIME.md</a>.</p>
+
+<!-- ================================================================================== -->
+<h2 id="verification">10. Verification status</h2>
+<p>The 35 decoder models of the published artifact set (llama ×8, qwen3 ×5, qwen2 ×4, qwen35 ×4, granite ×4, gemma4 ×3, phi3 ×3, gemma3, EXAONE-3.5, Hunyuan, gpt-oss-20b), against the untouched artifact build. Same token ids into both builds through the raw plugin API, then end to end through GenAI. Backends: CPU, and Vulkan on a 6 GB discrete GPU.</p>
+<table>
+  <tr><th>Check</th><th>CPU</th><th>Vulkan</th></tr>
+  <tr><td>Logits at the artifact's shapes (512 slots, 8-token prefill)</td><td><b>35/35 bit-exact</b>; greedy tokens identical</td><td><b>31/35 bit-exact</b>. gemma-4 E2B/E4B: cosine ≥ 0.99998 and bit-exact token by token (§8). gemma-4-12B and gpt-oss-20b do not fit in either build.</td></tr>
+  <tr><td>New defaults (context min(ctx, 4096), 64-token prefill, decode windows)</td><td>35/35 run; greedy identical for 32. The other three differ only through the 64-token prefill.</td><td>29 of the 33 that fit run. Four 8B models need more than 6 GB once the 4096-slot cache is added.</td></tr>
+  <tr><td>Through GenAI, artifact shapes</td><td>28 identical texts; 7 differ only in special tokens shown</td><td>27 identical; 6 special tokens only; 2 do not fit</td></tr>
+  <tr><td>Through GenAI, defaults</td><td>22 identical; 6 special tokens only; 7 near-ties</td><td>22 identical; 5 special tokens only; 2 near-ties; 6 out of memory</td></tr>
+  <tr><td>Long sequences, isolation</td><td colspan="2">1312-token prompt through 512 slots (ring): bit-exact with the artifact build. Two infer requests on one compiled model stay isolated. Paged (continuous batching) through GenAI gives the same text as stateful.</td></tr>
+</table>
+<p>Prompt token counts equal the artifact build's for every model. The special-token differences come from GenAI master's detokenizer, which the branch merged: it hides only CONTROL tokens and shows USER_DEFINED ones (Qwen3 and DeepSeek-R1 <code>&lt;think&gt;</code>, Gemma 4 <code>&lt;channel|&gt;</code>), as llama.cpp does.</p>
+
+<!-- ================================================================================== -->
+<h2 id="limitations">11. Limitations and known issues</h2>
+<table>
+  <tr><th style="width:28%">Issue</th><th>Detail</th></tr>
+  <tr><td>Decoders only</td><td>BERT-family encoders, whisper, Qwen-Image DiT and VLM projectors ran from dumped graphs before. The builder has no bert, whisper or DiT architecture; it does have <code>clip</code> (mmproj), so VLM is the closest to come back.</td></tr>
+  <tr><td>The builder graph is a dev API</td><td>No compatibility promise, and it changes quickly. Mitigation: regular syncs with master, the compile-time checks, and tests that run each architecture through both paths.</td></tr>
+  <tr><td>Default context and small GPUs</td><td>4096 slots on top of an 8B model's weights exceeds 6 GB. The error names <code>GGML_CONTEXT_SIZE</code>; there is no automatic fit to free device memory.</td></tr>
+  <tr><td>Unused template cache</td><td>The compiled model derives its signature from a template runner, whose KV caches are allocated but never used: one extra cache set per compiled model.</td></tr>
+  <tr><td>Compile time</td><td>The builder translates every op to OpenVINO eagerly (the plugin reads ranks from it), and every graph instance (buckets, windows) is emitted again. To be measured on an idle machine.</td></tr>
+  <tr><td>Decode-window benefit</td><td>Not yet measured. On the shared test machine, repeated runs swung ±30% with or without windows.</td></tr>
+  <tr><td>Shared-KV prefill pruning</td><td>llama.cpp computes only the output rows in Gemma 4's shared-KV layers during prefill; the builder computes all rows. The result is correct, but it costs prefill work in 20 of 35 (E2B) and 18 of 42 (E4B) layers.</td></tr>
+  <tr><td>Frontend tests</td><td>The structural fingerprints of <code>test_arch_conversion</code> for phi3, gemma and gemma2 change with the Q scaling (one Multiply per layer). They need updating where the fixtures are generated (CI).</td></tr>
+  <tr><td>Stateful runner</td><td>One sequence, no beam reordering; batches and beam search need <code>GGML_PAGED=YES</code>.</td></tr>
+</table>
+
+<!-- ================================================================================== -->
+<h2 id="alternatives">12. Alternatives considered</h2>
+<div class="kd"><h4>Keep the offline generator (status quo)</h4>
+<p>Exact llama.cpp graphs, but an offline dump per model and shape, a llama.cpp build at dump time, a separate repository, and an artifact format whose changes break every published artifact. New models wait for new dumps.</p></div>
+<div class="kd"><h4>Lower the converted ov::Model to ggml</h4>
+<p>One step later in the frontend. But <code>convert()</code> decomposes ggml-level structure (quantized matmuls, flash attention, MoE routing) into OpenVINO ops that would have to be pattern-matched back. The builder graph is already in ggml's vocabulary.</p></div>
+<div class="kd"><h4>Put the emitter in the frontend</h4>
+<p>The frontend would link ggml. Rejected: the frontend stays ggml-free and exposes only its graph, and ggml stays private to the one component that runs it.</p></div>
+<div class="kd"><h4>Link llama.cpp at run time</h4>
+<p>Exact parity by construction, but it brings in the runtime dependency the device exists to avoid, and a second copy of every architecture's definition.</p></div>
+
+<!-- ================================================================================== -->
+<h2 id="plan">13. Further plan and open questions</h2>
+<div class="callout plan">
+<p><b>Next.</b> Review on the <code>ggml_gguf_runtime</code> branches. OpenVINO has five commits: the frontend export, two frontend fixes, the plugin and the decode windows. GenAI has the master merge and the routing commit (§14.1).</p>
+</div>
+<ol>
+  <li>Offer the frontend changes upstream on their own: the dev API export, and the fixes, which also correct <code>convert()</code> for Phi-3.5/Phi-4 and add Granite and EXAONE-3.5.</li>
+  <li>Measure compile time and the decode-window benefit on an idle machine.</li>
+  <li>Optional: mirror Gemma 4's shared-KV prefill pruning in the builder; drop the template runner's cache set; fit the default context to free device memory.</li>
+  <li>Later: VLM through the mmproj builder; split GGUF files (the export already takes several paths).</li>
+</ol>
+<h3>Open questions</h3>
+<ol>
+  <li>Bring back encoders, whisper and DiT? That needs builder architectures that do not exist today.</li>
+  <li>Keep 4096 as the default context, or fit it to the device's free memory?</li>
+  <li>Should the frontend fixes go upstream ahead of the plugin?</li>
+</ol>
+
+<!-- ================================================================================== -->
+<h2 id="appendix">14. Appendix: commits, files, glossary</h2>
+<h3>14.1 Commits</h3>
+<table>
+  <tr><th>Repository</th><th>Commit</th><th>Subject</th></tr>
+  <tr><td rowspan="5">openvino</td><td><code>bbe84f29ef5</code></td><td>[GGUF] Export the builder graph for direct GGML execution</td></tr>
+  <tr><td><code>765256ce5c5</code></td><td>[GGUF] Align Granite, EXAONE and Phi-3 models with llama.cpp</td></tr>
+  <tr><td><code>72a742cf0ee</code></td><td>[GGUF] Follow llama.cpp's scaling order in Phi-3 and Gemma models</td></tr>
+  <tr><td><code>61b1ab66d7c</code></td><td>ggml plugin: build the ggml graphs from the GGUF frontend</td></tr>
+  <tr><td><code>a5a49cc7592</code></td><td>ggml plugin: decode short sequences on smaller KV windows</td></tr>
+  <tr><td rowspan="2">openvino.genai</td><td><code>d03e7d8</code></td><td>Merge openvinotoolkit/openvino.genai master (de3f60c) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>41a43da</code></td><td>[GGML] Run .gguf models on the GGML device from LLMPipeline</td></tr>
+</table>
+
+<h3>14.2 Files</h3>
+<table>
+  <tr><th>Repository</th><th>File</th><th>Change</th></tr>
+  <tr><td rowspan="9">openvino</td><td><code>src/frontends/gguf/dev_api/openvino/frontend/gguf/builder/gguf_graph.hpp</code></td><td>moved from <code>src/builder/</code>; declares the export</td></tr>
+  <tr><td><code>src/frontends/gguf/src/builder/build_graph.cpp</code></td><td>new: <code>build_graph()</code>, <code>graph_weight()</code></td></tr>
+  <tr><td><code>src/frontends/gguf/src/builder/{arch_registry, arch/decoder_family, arch/decoder_builder, decoder_config, decoder_metadata, blocks/attention}.cpp</code></td><td>the fixes of §6.3</td></tr>
+  <tr><td><code>src/plugins/ggml/src/gguf_emitter.cpp</code></td><td>new: the emitter</td></tr>
+  <tr><td><code>src/plugins/ggml/src/ggml_model.{hpp,cpp}</code>, <code>ggml_model_impl.hpp</code></td><td>moved from the loader</td></tr>
+  <tr><td><code>src/plugins/ggml/src/{plugin, runner, graph_set, decoder_runner, paged_runner}.*</code></td><td>compile by path, new properties, windows</td></tr>
+  <tr><td><code>src/plugins/ggml/src/{dit, encoder, vlm, whisper}_runner.*</code></td><td>removed</td></tr>
+  <tr><td><code>src/ggml_cgraph_loader/</code></td><td>removed</td></tr>
+  <tr><td><code>cmake/features.cmake</code>, <code>src/CMakeLists.txt</code>, <code>thirdparty/dependencies.cmake</code>, <code>thirdparty/ggml/CMakeLists.txt</code>, <code>src/plugins/ggml/CMakeLists.txt</code></td><td><code>ENABLE_GGML_PLUGIN</code>, linking</td></tr>
+  <tr><td rowspan="2">openvino.genai</td><td><code>src/cpp/src/llm/pipeline.cpp</code></td><td>GGML routing</td></tr>
+  <tr><td>master merge</td><td>conflicts in <code>gguf_tokenizer.cpp</code> (master's token-type helpers) and the whisper stateful decoder</td></tr>
+</table>
+
+<h3>14.3 Glossary</h3>
+<table>
+  <tr><th style="width:22%">Term</th><th>Meaning</th></tr>
+  <tr><td>GgufGraph, GgufOp</td><td>The builder's model graph: ops in the GGML vocabulary with OpenVINO-convention attributes.</td></tr>
+  <tr><td>Builder</td><td>The GGUF frontend's native code that turns GGUF metadata into a GgufGraph, per architecture.</td></tr>
+  <tr><td>Emitter</td><td>The plugin code that turns a GgufGraph into a static <code>ggml_cgraph</code> for one GraphShape.</td></tr>
+  <tr><td>GraphShape</td><td>{tokens per pass, KV slots, output rows}: the dimensions that are dynamic in the builder graph.</td></tr>
+  <tr><td>GraphSet</td><td>A runner's graphs (step, prefill buckets, KV windows) over shared weights and caches.</td></tr>
+  <tr><td>Bucket</td><td>A prefill graph for a fixed number of tokens per pass (default 64).</td></tr>
+  <tr><td>KV window</td><td>A one-token graph over the first 512, 1024, … slots of the cache.</td></tr>
+  <tr><td>Artifact</td><td>The former offline JSON dump of a llama.cpp graph (<code>ov-cgraph-v1/v2</code>); no longer used.</td></tr>
+</table>
+
+</main>
+</body>
+</html>
