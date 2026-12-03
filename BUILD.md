@@ -147,6 +147,14 @@ cmake -S <package>\src\ggml_paged -B build\ggml_paged -G "Visual Studio 17 2022"
 cmake --build build\ggml_paged --config Release
 ```
 
+**ggml_ppl** (`src\ggml_ppl`), the perplexity test driver (N8), builds the same way. The method (token ids from `llama-tokenize --no-escape`, the `llama-perplexity` reference, artifacts with a KV cache larger than the chunk) is in the header of `ppl_test.cpp`:
+
+```bat
+cmake -S <package>\src\ggml_ppl -B build\ggml_ppl -G "Visual Studio 17 2022" -A x64 ^
+    -DOpenVINO_DIR=C:\ov\build\openvino -DOpenVINOGenAI_DIR=C:\ov\build\genai
+cmake --build build\ggml_ppl --config Release
+```
+
 **GenAI text-generation samples** (`greedy_causal_lm`, `chat_sample`, `benchmark_genai`, ...): GenAI's `samples\cpp\text_generation` folder is not a standalone CMake project, so `src\genai_samples` in this package wraps it:
 
 ```bat
