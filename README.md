@@ -17,6 +17,7 @@ The models are the Q4_K_M files from the "Validated Models" table of the llama.c
 - [Gap analysis](docs/GAP_ANALYSIS.md): the design review's findings after these tests, and the new gaps the tests found.
 - [Performance gap analysis](docs/GAP_ANALYSIS_PERF.md): NPU GGUF performance, the GenAI BOS fix, and additional SWA and large-bucket verification.
 - [Performance notes](reports/arrowlake_core-ultra-9-285k/PERFORMANCE_NOTES.md) from a Core Ultra 9 285K (Arrow Lake): latest four-path measurements on its integrated graphics, grouped by model and quantization.
+- [Performance notes](reports/pantherlake_core-ultra-x7-358h/PERFORMANCE_NOTES.md) from a Core Ultra X7 358H (Panther Lake): four-path measurements on the Intel Arc B390 integrated GPU across nine Q4_K_M models.
 - [Architecture and design review](docs/architecture.pdf) of the GGML device, its GenAI integration and the artifact dumper. It is also in [HTML](docs/architecture.html); download that to view it in a browser.
 - [BUILD.md](BUILD.md): how to build everything from source on Windows.
 - [Design of the GGML device without artifacts](docs/gguf_runtime_design.pdf): on the `ggml_gguf_runtime` branches of OpenVINO and GenAI, OpenVINO's GGUF frontend builds the graphs at compile time, so the device compiles a `.gguf` directly and needs no dumped artifacts. It is also in [HTML](docs/gguf_runtime_design.html).
