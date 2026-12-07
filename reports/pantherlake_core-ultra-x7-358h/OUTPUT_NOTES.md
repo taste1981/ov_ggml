@@ -9,16 +9,18 @@ This report records saved output excerpts for the nine Q4_K_M models in [Perform
 
 ## Contents
 
-- [Main batches](#main-batches)
-  - [Llama-3.2-1B-Instruct Q4_K_M](#llama-32-1b-instruct-q4_k_m)
-  - [TinyLlama-1.1B-Chat-v1.0 Q4_K_M](#tinyllama-11b-chat-v10-q4_k_m)
-  - [Qwen3-4B Q4_K_M](#qwen3-4b-q4_k_m)
-  - [Qwen3.5-0.8B Q4_K_M](#qwen35-08b-q4_k_m)
-  - [Qwen3.5-4B Q4_K_M](#qwen35-4b-q4_k_m)
-  - [Phi-4-mini-instruct Q4_K_M](#phi-4-mini-instruct-q4_k_m)
-  - [Gemma-4-E2B-IT Q4_K_M](#gemma-4-e2b-it-q4_k_m)
-  - [Gemma-4-E4B-IT Q4_K_M](#gemma-4-e4b-it-q4_k_m)
-  - [Gemma-4-12B-IT Q4_K_M](#gemma-4-12b-it-q4_k_m)
+- [Generated outputs on Intel Core Ultra X7 358H (Panther Lake)](#generated-outputs-on-intel-core-ultra-x7-358h-panther-lake)
+  - [Contents](#contents)
+  - [Main batches](#main-batches)
+    - [Llama-3.2-1B-Instruct Q4\_K\_M](#llama-32-1b-instruct-q4_k_m)
+    - [TinyLlama-1.1B-Chat-v1.0 Q4\_K\_M](#tinyllama-11b-chat-v10-q4_k_m)
+    - [Qwen3-4B Q4\_K\_M](#qwen3-4b-q4_k_m)
+    - [Qwen3.5-0.8B Q4\_K\_M](#qwen35-08b-q4_k_m)
+    - [Qwen3.5-4B Q4\_K\_M](#qwen35-4b-q4_k_m)
+    - [Phi-4-mini-instruct Q4\_K\_M](#phi-4-mini-instruct-q4_k_m)
+    - [Gemma-4-E2B-IT Q4\_K\_M](#gemma-4-e2b-it-q4_k_m)
+    - [Gemma-4-E4B-IT Q4\_K\_M](#gemma-4-e4b-it-q4_k_m)
+    - [Gemma-4-12B-IT Q4\_K\_M](#gemma-4-12b-it-q4_k_m)
 
 ## Main batches
 
@@ -119,4 +121,4 @@ Batch: `20261204-133140`. GenAI + OV (reader) failed with `invalid unordered_map
 | 5 | a&#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;The capital of France is &#42;&#42;Paris&#42;&#42;. (The letter "a" is not the capital).<br><br>If you are asking for the capital | a&#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;The capital of France is &#42;&#42;Paris&#42;&#42;. (Note: The word "France" is spelled with an "r" and "Paris" | athought<br>The capital of France is &#42;&#42;Paris&#42;&#42;.<br><br>(Note: In your sentence, the correct word is "is," and the answer | athought<br>The capital of France is &#42;&#42;Paris&#42;&#42;.<br>thought<br>thought<br>The capital of France is &#42;&#42;Paris&#42;&#42;. | **Failed** (`exit2`) |
 | 250 | &#60;&#124;channel&#62;thought<br>&#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;The history of the printing press evolved from Chinese woodblock and clay movable type and Korean bronze casting t | &#60;&#124;channel&#62;thought<br>&#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;The history of the printing press began with Chinese and Korean innovations in woodblock and movable type, which w | thought<br>thought<br>The history of the printing press evolved from Chinese woodblock and clay movable type and Korean bronze casting to Johannes Gutenberg’s | thought<br>thought<br>The history of the printing press began with Chinese and Korean innovations in woodblock and clay movable type, which were eventually synthesize | **Failed** (`exit2`) |
 | 1000 | &#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;Early navigators relied on natural observations, such as the patterns of stars, ocean swells, and bird flights, to traverse vast dis | &#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;Here is a three-sentence summary of the text:<br><br>Early navigators relied on nature and memory, using celestial bodies, ocean swells | thoughtHistorically, navigators relied on a combination of natural observation, such as memorizing star patterns and reading ocean swells, to determine their po | thought<br>Here is a three-sentence summary of the text:<br><br>Early navigators relied on natural observations, such as celestial patterns, ocean swells | **Failed** (`exit2`) |
-| 2000 | &#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;Historically, navigators relied on a combination of natural observation—such as stars, ocean swells, and bird flights—and early inst | &#60;&#124;channel&#62;.<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;chann | thought<br>thought<br>Historically, navigators relied on a combination of natural observation—such as memorizing stars, feeling ocean swells, and tracking | thought<br>Here is a three-sentence summary of the text:<br><br>Early navigators relied on nature, such as observing stars, waves, and | **Failed** (`exit2`) |
+| 2000 | &#60;&#124;channel&#62;thought<br>&#60;channel&#124;&#62;Historically, navigators relied on a combination of natural observation—such as stars, ocean swells, and bird flights—and early inst | &#60;&#124;channel&#62;.<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;channel&#124;&#62;&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;channel&#62;<br>&#60;&#124;chann | thought<br>thought<br>Historically, navigators relied on a combination of natural observation—such as memorizing stars, feeling ocean swells, and tracking | thought<br>Here is a three-sentence summary of the text:<br><br>Early navigators relied on nature, such as observing stars, waves, and | **Failed** (`exit2`) |
