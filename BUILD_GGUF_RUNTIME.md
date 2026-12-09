@@ -38,10 +38,10 @@ The disk space and build time match BUILD.md's OpenVINO and GenAI rows. There is
 
 | Repository | Branch | Tested at |
 | :-- | :-- | :-- |
-| OpenVINO | `ynimmaga/openvino` `ggml_gguf_runtime` (same branch on `taste1981/openvino`) | `a5a49cc7592` |
-| GenAI | `ynimmaga/openvino.genai` `ggml_gguf_runtime` (same branch on `taste1981/openvino.genai`) | `41a43da` |
+| OpenVINO | `ynimmaga/openvino` `ggml_gguf_runtime` (same branch on `taste1981/openvino`) | `e8975c09b95` |
+| GenAI | `ynimmaga/openvino.genai` `ggml_gguf_runtime` (same branch on `taste1981/openvino.genai`) | `dfafc23` |
 
-The OpenVINO branch is `ggml_plugin` (`be838c56`) with OpenVINO master (`c8104074101`) merged and five commits on top. The GenAI branch is `ggml_adapter` (`ce675e6`) with GenAI master (`de3f60c`) merged and one commit on top.
+The OpenVINO branch is `ggml_plugin` (`be838c56`) with OpenVINO master merged (again on 2026-12-08) and the five original commits plus the Qwen4 support commit on top. The GenAI branch is `ggml_adapter` (`ce675e6`) with GenAI master merged (again on 2026-12-08) and the routing plus Qwen4 tokenizer commits on top.
 
 ```bat
 mkdir C:\ov & cd /d C:\ov
@@ -61,6 +61,8 @@ git -C openvino.genai submodule update --init
 ```
 
 The submodule list is the one BUILD.md uses: CPU, GPU, GGML and AUTO plugins, the IR and GGUF frontends, samples. The GGUF frontend needs no submodule of its own. Without the GPU plugin (`-DENABLE_INTEL_GPU=OFF` below), `onednn_gpu`, `TernOCL`, `ocl` and `level-zero` are not needed either.
+
+**Updating an existing checkout** (for example after a master sync): re-run `git submodule update` — the merge bumps the onednn SHA — and rebuild the CPU plugin, the IR frontend and `openvino_c` in Release, not only the GGUF frontend and plugin. A stale CPU-plugin DLL fails to load against the new `openvino.dll` (error 127).
 
 ## 3. Build OpenVINO with the GGML plugin
 
@@ -164,7 +166,7 @@ For continuous batching, pass a scheduler configuration instead: `ov::genai::LLM
 ## 6. Differences from the artifact build
 
 - **No llama.cpp, generator or artifacts.** BUILD.md step 6 and the `artifacts\` folder do not apply. Any context size and prefill bucket is a compile property.
-- **Models:** the decoder architectures of OpenVINO's GGUF frontend, which cover all 35 models of the artifact set (34 validated models and gpt-oss-20b). Whisper, BERT-family encoders, Qwen-Image DiT and VLM projectors ran from dumped graphs and are not supported on this branch.
+- **Models:** the decoder architectures of OpenVINO's GGUF frontend, which cover all 35 models of the artifact set (34 validated models and gpt-oss-20b), plus qwen4exp (Qwen4-35B-A3B) from the 2026-12-09 commit: run it like any other model, e.g. `benchmark_genai.exe -m Qwen4-35B-A3B-Q4_K_M.gguf -d GGML -p "The capital of France is"` (recurrent models prefill one token per pass). Whisper, BERT-family encoders, Qwen-Image DiT and VLM projectors ran from dumped graphs and are not supported on this branch.
 - **GPU memory:** the default context of up to 4096 slots needs room for its KV cache. On a 6 GB GPU the 8B models need a smaller `GGML_CONTEXT_SIZE`, and 512 fits every model that fits at all. The out-of-memory error names the slot count and this property.
 - **Batching:** the default (stateful) pipeline runs one sequence; batches and beam search need continuous batching (`GGML_PAGED=YES`, or a `SchedulerConfig`).
 

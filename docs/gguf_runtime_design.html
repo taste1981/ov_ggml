@@ -110,12 +110,12 @@
 <table class="meta">
   <tr><td>Status</td><td>Proof of concept on branch <code>ggml_gguf_runtime</code>, not yet reviewed. Experimental and <b>off by default</b> (<code>ENABLE_GGML_PLUGIN=OFF</code>).</td></tr>
   <tr><td>Code</td><td>
-    OpenVINO: <code>ynimmaga/openvino@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino</code>) at <code>a5a49cc7592</code>: <code>ggml_plugin</code> (<code>be838c56</code>) plus a merge of <code>openvinotoolkit/openvino</code> master (<code>c8104074101</code>), plus five commits (§14.1).<br>
-    OpenVINO GenAI: <code>ynimmaga/openvino.genai@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino.genai</code>) at <code>41a43da</code>: <code>ggml_adapter</code> (<code>ce675e6</code>) plus a merge of master (<code>de3f60c</code>), plus the routing commit.</td></tr>
+    OpenVINO: <code>ynimmaga/openvino@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino</code>) at <code>e8975c09b95</code>: <code>ggml_plugin</code> (<code>be838c56</code>) plus two merges of <code>openvinotoolkit/openvino</code> master (<code>c8104074101</code>, then <code>84f0dc15307</code> on 2026-12-08), the five commits of §14.1, and the Qwen4 support commit.<br>
+    OpenVINO GenAI: <code>ynimmaga/openvino.genai@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino.genai</code>) at <code>dfafc23</code>: <code>ggml_adapter</code> (<code>ce675e6</code>) plus two merges of master (<code>de3f60c</code>, then <code>b9edb5f</code>), the routing commit, and the Qwen4 tokenizer commit.</td></tr>
   <tr><td>Build</td><td><a href="https://github.com/taste1981/ov_ggml/blob/main/BUILD_GGUF_RUNTIME.md">BUILD_GGUF_RUNTIME.md</a> in the ov_ggml repository: step-by-step build and run instructions for these branches (Windows).</td></tr>
   <tr><td>Supersedes</td><td>The artifact design of 2026-11-12 ("GGUF models on ggml backends via offline-captured llama.cpp graphs"). That design and its branches stay as they are and serve as the A/B reference.</td></tr>
   <tr><td>Audience</td><td>OpenVINO core, GGUF frontend and OpenVINO GenAI reviewers</td></tr>
-  <tr><td>Date</td><td>2026-12-01</td></tr>
+  <tr><td>Date</td><td>2026-12-01 (updated 2026-12-09: master sync, Qwen4)</td></tr>
 </table>
 
 <nav class="toc"><b>Contents</b>
@@ -149,7 +149,7 @@
   <li><b>Source of the graph:</b> the GGUF frontend's native builder. It already describes every supported architecture as a graph of GGML-vocabulary ops (<code>GgufGraph</code>), which <code>convert()</code> translates into an <code>ov::Model</code> for the other devices. The frontend now also exports that graph through a dev API, <code>build_graph(path)</code>. <code>convert()</code> is unchanged.</li>
   <li><b>The GGML plugin</b> gains a graph emitter (<code>GgufGraph</code> → <code>ggml_cgraph</code> for a given number of tokens, KV slots and output rows) and the ggml model runtime that used to live in the loader. Its runners, prefill buckets, KV ring, per-request state and weight sharing carry over.</li>
   <li><b>GenAI</b> routes <code>device == "GGML"</code> with a <code>.gguf</code> to the device: a stateful pipeline by default, continuous batching when a <code>SchedulerConfig</code> asks for paged attention. Every other device keeps the frontend's conversion path.</li>
-  <li><b>Result so far:</b> the 35 decoder models of the published artifact set match the artifact build bit for bit at the artifact's shapes on the CPU backend. On Vulkan, 31 match bit for bit, 2 match token by token (§10), and 2 do not fit the test GPU in either build. Through GenAI, every text difference comes from GenAI master's detokenizer, not from the device.</li>
+  <li><b>Result so far:</b> the 35 decoder models of the published artifact set match the artifact build bit for bit at the artifact's shapes on the CPU backend. On Vulkan, 31 match bit for bit, 2 match token by token (§10), and 2 do not fit the test GPU in either build. Through GenAI, every text difference comes from GenAI master's detokenizer, not from the device. The first post-design architecture, Qwen4 (<code>qwen4exp</code>), also runs end to end on the CPU backend with greedy tokens identical to llama.cpp (§7.3, §10).</li>
 </ul>
 
 <!-- ================================================================================== -->
@@ -596,7 +596,7 @@ return std::make_unique&lt;StatefulLLMPipeline&gt;(compiled.create_infer_request
 <ul>
   <li><b>Ops:</b> GGML op names (<code>GGML_OP_MUL_MAT</code>, <code>GGML_OP_ROPE</code>, <code>GGML_OP_FLASH_ATTN_EXT</code>, <code>GGML_GLU_OP_SWIGLU</code>, …) with typed attributes and an <code>op_case</code> for variants. The structure follows llama.cpp's model graphs, which the builder names as its ground truth.</li>
   <li><b>Conventions are OpenVINO's:</b> shapes in OpenVINO order (the reverse of ggml's <code>ne</code>), OpenVINO ranks, and attributes the OpenVINO translators read: <code>RESHAPE{reshape_target, special_zero}</code>, <code>VIEW{view_slice}</code>, <code>TRANSPOSE{perm}</code>, <code>SOFT_MAX{softmax_axis}</code>. The token, KV and output-row dimensions of the model inputs are dynamic.</li>
-  <li><b>Inputs carry llama.cpp's names and meaning:</b> <code>inp_tokens</code>, <code>inp_pos</code>, <code>inp_out_ids</code>, <code>inp_kv_idx</code>, <code>self_kq_mask(_swa)</code>, per-layer <code>cache_k_l*</code>/<code>cache_v_l*</code> written by <code>SET_ROWS</code>, and recurrent <code>conv/ssm</code> states. The output is <code>logits</code>. These are the inputs the plugin's runners already drove for the dumped graphs.</li>
+  <li><b>Inputs carry llama.cpp's names and meaning:</b> <code>inp_tokens</code>, <code>inp_pos</code>, <code>inp_out_ids</code>, <code>inp_kv_idx</code>, <code>self_kq_mask(_swa)</code>, per-layer <code>cache_k_l*</code>/<code>cache_v_l*</code> written by <code>SET_ROWS</code>, and recurrent <code>conv/ssm</code> states. Qwen4 adds <code>leaf_ple_rows</code>, the PLE n-gram embedding indices the runners hash from the token ids (§7.3). The output is <code>logits</code>. These are the inputs the plugin's runners already drove for the dumped graphs.</li>
   <li><b>Weights</b> are <code>GGML_OP_NONE</code> leaves named by GGUF tensor. <code>graph_weight()</code> tells whether a leaf is the native tensor or a constant the builder generated (for example a scaled or reshaped copy).</li>
   <li><b>Eager translation:</b> the builder translates each op to OpenVINO as it adds it, so <code>GgufGraph::values</code> holds every tensor's <code>ov::Output</code>. The plugin reads ranks and static dimensions from it.</li>
 </ul>
@@ -621,6 +621,7 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td><code>phi3</code> ignores <code>attention.sliding_window</code>, as llama.cpp does</td><td>Phi-3.5, Phi-4</td><td>The GGUFs carry 262144, which made every other layer a sliding-window layer, and those skip the LongRoPE factors.</td></tr>
   <tr><td>Q scaled before the attention for phi3 and Gemma 1–3</td><td>Phi-3, gemma-3</td><td>Mathematically equal; rounds like llama.cpp. <code>convert()</code> gains one Multiply on Q.</td></tr>
   <tr><td>Gemma 4 per-layer inputs: llama.cpp's folded scales (1/√2 into the token scale and the norm weight, 1/√n_embd into the norm epsilon)</td><td>gemma-4 E2B, E4B</td><td>Mathematically equal; the unfolded form alone gave logits cosine 0.992 / 0.980 against llama.cpp.</td></tr>
+  <tr><td><code>GgufWeight(tensor)</code> left <code>native = true</code></td><td>Qwen4 (generated weights)</td><td>A latent constructor bug: constants the builder generates (Qwen4's PLE kernel columns, cut at build time) looked like file tensors to the plugin, which then searched the GGUF for them. They are <code>native = false</code> now.</td></tr>
 </table>
 
 <!-- ================================================================================== -->
@@ -820,6 +821,15 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <li><b>Per request:</b> every infer request builds its own runner over the compiled model's upload with fresh caches. Requests never share a KV cache, block pool or recurrent state.</li>
 </ul>
 
+<h3 id="qwen4">7.3 A new architecture end to end: Qwen4 (qwen4exp)</h3>
+<p>The design's first new model came after it: <b>Qwen4-35B-A3B</b> (<code>qwen4exp</code>), a late-2025 architecture llama.cpp had just added. It exercises nearly every mechanism at once: hyper-connections (a 4-stream, low-rank residual state carried through the whole network), hybrid layers (full attention every fourth layer; otherwise a gated delta net with an SSM conv), a 256-expert MoE with a shared expert, and a per-layer n-gram embedding module (<b>PLE</b>) whose lookup indices depend on the token ids at run time. A Q4_K_M file from Hugging Face runs on the GGML CPU backend through both GenAI pipelines (46 s for load, graph build, an 8-token prefill and 8 tokens); greedy generation is token-identical to llama.cpp (9/9 tokens; the full logits are still under investigation, §8).</p>
+<table>
+  <tr><th style="width:20%">Component</th><th style="width:44%">What Qwen4 needed</th><th>Assessment</th></tr>
+  <tr><td>GGUF frontend</td><td>the bulk of the work: one registry entry; the <code>hyper_connection</code>/<code>ple</code> metadata into <code>DecoderConfig</code>/<code>DecoderParameters</code> (new dev-API fields); new <code>blocks/qwen4exp</code> (hc mix/combine, the PLE module, the layer driver); qwen4exp branches in <code>gated_delta_net</code> (q/k/v/z and beta/alpha packed into fused weights and split by views, a sigmoid output gate) and <code>ffn</code>; <code>ABS</code>/<code>SGN</code> op entries; and the negative-length <code>VIEW</code> convention (<code>view_slice {axis, start, −N}</code> = [start, axis_end − N)) for the PLE's dynamic conv taps.</td><td>The cost concentrates here, as designed: per-architecture graph logic lives in the builder, and Qwen4 reuses the MoE, delta-net and attention blocks already built for gpt-oss and Qwen3.5.</td></tr>
+  <tr><td>GGML plugin</td><td>three small additions, zero new ggml kernels: the <code>GGML_OP_REPEAT</code> emission (ggml's <code>ggml_repeat</code> takes a shape tensor), the <code>leaf_ple_rows</code> runtime input — the runners compute the PLE n-gram hash host-side from the token ids, a verbatim port of llama.cpp's <code>llm_graph_input_qwen4exp_ple</code> (EOS cuts the context), with the paged runner tracking every slot's token for it — and the negative-length view lengths.</td><td>llama.cpp's custom fused ops for Qwen4 (<code>ggml_lightning_indexer</code>, <code>ggml_dsv4_hc_pre_gated</code>) are not semantically required: the builder emits their unfused equivalents, which llama.cpp itself falls back to.</td></tr>
+  <tr><td>GenAI</td><td>one tokenizer entry: the file's <code>pre = "qwen4"</code> split regex, plus a qwen4 chat-template patcher (minja cannot parse Qwen4's protocol template; the patcher substitutes the standard Qwen layout).</td><td>Routing needed nothing — <code>LLMPipeline(path, "GGML")</code> already compiles any <code>.gguf</code>.</td></tr>
+</table>
+
 <!-- ================================================================================== -->
 <h2 id="numerics">8. Numerics: parity with llama.cpp</h2>
 <p>The builder targets llama.cpp's graphs, the artifact build replays them, and both builds run the same ggml. That makes a strict test possible: with the same token ids and the same graph shapes, the logits must be <b>equal to the bit</b>. "Close" is not evidence. Several real differences below gave cosine similarities between 0.98 and 0.9998.</p>
@@ -829,6 +839,7 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td>Batch-size-dependent kernels</td><td>CPU matmul with 64 rows versus 8; Vulkan with 1 row versus 8</td><td>Inherent. With the default 64-token prefill, three models take a different greedy token at a near-tie; with 8-token prefill they match.</td></tr>
   <tr><td>ggml's CPU flash attention takes a split-KV path with F16 accumulation from 512 slots</td><td>Decode results depend slightly on the KV window</td><td>Inherent; greedy tokens unchanged.</td></tr>
   <tr><td>llama.cpp computes only the output rows in Gemma 4's shared-KV layers during prefill</td><td>gemma-4 E2B/E4B on Vulkan with 8-token buckets (cosine ≥ 0.99998)</td><td>Bit-exact token by token. Mirroring the pruning is an optional builder change (§13).</td></tr>
+  <tr><td>Not yet isolated</td><td>Qwen4: full logits cosine 0.9623 against llama.cpp, diverging from token 1 (the hc fusions are ruled out — the comparison is identical with them off)</td><td>Under investigation. The prompt's argmax and 9/9 greedy tokens match llama.cpp.</td></tr>
 </table>
 
 <!-- ================================================================================== -->
@@ -892,6 +903,7 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td>Through GenAI, artifact shapes</td><td>28 identical texts; 7 differ only in special tokens shown</td><td>27 identical; 6 special tokens only; 2 do not fit</td></tr>
   <tr><td>Through GenAI, defaults</td><td>22 identical; 6 special tokens only; 7 near-ties</td><td>22 identical; 5 special tokens only; 2 near-ties; 6 out of memory</td></tr>
   <tr><td>Long sequences, isolation</td><td colspan="2">1312-token prompt through 512 slots (ring): bit-exact with the artifact build. Two infer requests on one compiled model stay isolated. Paged (continuous batching) through GenAI gives the same text as stateful.</td></tr>
+  <tr><td>Qwen4 (qwen4exp), CPU</td><td colspan="2">Runs stateful and paged (continuous batching). The prompt's argmax and 9/9 greedy tokens are identical to llama.cpp; the full logits are cosine 0.9623, see §8.</td></tr>
 </table>
 <p>Prompt token counts equal the artifact build's for every model. The special-token differences come from GenAI master's detokenizer, which the branch merged: it hides only CONTROL tokens and shows USER_DEFINED ones (Qwen3 and DeepSeek-R1 <code>&lt;think&gt;</code>, Gemma 4 <code>&lt;channel|&gt;</code>), as llama.cpp does.</p>
 
@@ -924,10 +936,11 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
 <!-- ================================================================================== -->
 <h2 id="plan">13. Further plan and open questions</h2>
 <div class="callout plan">
-<p><b>Next.</b> Review on the <code>ggml_gguf_runtime</code> branches. OpenVINO has five commits: the frontend export, two frontend fixes, the plugin and the decode windows. GenAI has the master merge and the routing commit (§14.1).</p>
+<p><b>Next.</b> Review on the <code>ggml_gguf_runtime</code> branches. Since 2026-12-01 both branches were re-synced with master and gained Qwen4 support (§7.3, §14.1): OpenVINO has the master merge <code>b0d9c2953ec</code> and the Qwen4 commit <code>e8975c09b95</code> on top of the five original commits; GenAI has the master merge <code>e18de49</code> and the tokenizer commit <code>dfafc23</code> after the routing commit.</p>
 </div>
 <ol>
   <li>Offer the frontend changes upstream on their own: the dev API export, and the fixes, which also correct <code>convert()</code> for Phi-3.5/Phi-4 and add Granite and EXAONE-3.5.</li>
+  <li>Isolate the qwen4exp logit divergence from llama.cpp (cosine 0.9623, present from token 1).</li>
   <li>Measure compile time and the decode-window benefit on an idle machine.</li>
   <li>Optional: mirror Gemma 4's shared-KV prefill pruning in the builder; drop the template runner's cache set; fit the default context to free device memory.</li>
   <li>Later: VLM through the mmproj builder; split GGUF files (the export already takes several paths).</li>
@@ -944,19 +957,23 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
 <h3>14.1 Commits</h3>
 <table>
   <tr><th>Repository</th><th>Commit</th><th>Subject</th></tr>
-  <tr><td rowspan="5">openvino</td><td><code>bbe84f29ef5</code></td><td>[GGUF] Export the builder graph for direct GGML execution</td></tr>
+  <tr><td rowspan="7">openvino</td><td><code>bbe84f29ef5</code></td><td>[GGUF] Export the builder graph for direct GGML execution</td></tr>
   <tr><td><code>765256ce5c5</code></td><td>[GGUF] Align Granite, EXAONE and Phi-3 models with llama.cpp</td></tr>
   <tr><td><code>72a742cf0ee</code></td><td>[GGUF] Follow llama.cpp's scaling order in Phi-3 and Gemma models</td></tr>
   <tr><td><code>61b1ab66d7c</code></td><td>ggml plugin: build the ggml graphs from the GGUF frontend</td></tr>
   <tr><td><code>a5a49cc7592</code></td><td>ggml plugin: decode short sequences on smaller KV windows</td></tr>
-  <tr><td rowspan="2">openvino.genai</td><td><code>d03e7d8</code></td><td>Merge openvinotoolkit/openvino.genai master (de3f60c) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>b0d9c2953ec</code></td><td>Merge openvinotoolkit/openvino master (84f0dc15307) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>e8975c09b95</code></td><td>[GGUF] Support qwen4exp (Qwen4) on the GGML device</td></tr>
+  <tr><td rowspan="4">openvino.genai</td><td><code>d03e7d8</code></td><td>Merge openvinotoolkit/openvino.genai master (de3f60c) into ggml_gguf_runtime</td></tr>
   <tr><td><code>41a43da</code></td><td>[GGML] Run .gguf models on the GGML device from LLMPipeline</td></tr>
+  <tr><td><code>e18de49</code></td><td>Merge openvinotoolkit/openvino.genai master (b9edb5f) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>dfafc23</code></td><td>[GGUF] Qwen4 tokenizer: pre-tokenizer and chat-template fallback</td></tr>
 </table>
 
 <h3>14.2 Files</h3>
 <table>
   <tr><th>Repository</th><th>File</th><th>Change</th></tr>
-  <tr><td rowspan="9">openvino</td><td><code>src/frontends/gguf/dev_api/openvino/frontend/gguf/builder/gguf_graph.hpp</code></td><td>moved from <code>src/builder/</code>; declares the export</td></tr>
+  <tr><td rowspan="11">openvino</td><td><code>src/frontends/gguf/dev_api/openvino/frontend/gguf/builder/gguf_graph.hpp</code></td><td>moved from <code>src/builder/</code>; declares the export</td></tr>
   <tr><td><code>src/frontends/gguf/src/builder/build_graph.cpp</code></td><td>new: <code>build_graph()</code>, <code>graph_weight()</code></td></tr>
   <tr><td><code>src/frontends/gguf/src/builder/{arch_registry, arch/decoder_family, arch/decoder_builder, decoder_config, decoder_metadata, blocks/attention}.cpp</code></td><td>the fixes of §6.3</td></tr>
   <tr><td><code>src/plugins/ggml/src/gguf_emitter.cpp</code></td><td>new: the emitter</td></tr>
@@ -965,8 +982,11 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td><code>src/plugins/ggml/src/{dit, encoder, vlm, whisper}_runner.*</code></td><td>removed</td></tr>
   <tr><td><code>src/ggml_cgraph_loader/</code></td><td>removed</td></tr>
   <tr><td><code>cmake/features.cmake</code>, <code>src/CMakeLists.txt</code>, <code>thirdparty/dependencies.cmake</code>, <code>thirdparty/ggml/CMakeLists.txt</code>, <code>src/plugins/ggml/CMakeLists.txt</code></td><td><code>ENABLE_GGML_PLUGIN</code>, linking</td></tr>
-  <tr><td rowspan="2">openvino.genai</td><td><code>src/cpp/src/llm/pipeline.cpp</code></td><td>GGML routing</td></tr>
-  <tr><td>master merge</td><td>conflicts in <code>gguf_tokenizer.cpp</code> (master's token-type helpers) and the whisper stateful decoder</td></tr>
+  <tr><td><code>src/frontends/gguf/src/builder/blocks/qwen4exp.{hpp,cpp}</code>; <code>gated_delta_net.cpp</code>, <code>ffn.cpp</code>; <code>arch/{decoder_builder,decoder_family}.cpp</code>, <code>arch_registry.cpp</code>; <code>decoder_config.*</code>, <code>decoder_metadata.cpp</code>, <code>dev_api/…/decoder_options.hpp</code>; <code>op/view.cpp</code>, <code>op_table.cpp</code>, <code>quant/gguf.cpp</code></td><td>Qwen4: hc mix/combine, PLE, fused qkvz / beta-alpha splits, negative-length VIEW slices, ABS/SGN, the <code>native = false</code> fix</td></tr>
+  <tr><td><code>src/plugins/ggml/src/{gguf_emitter.cpp, paged_runner.{hpp,cpp}}</code></td><td>REPEAT emission, <code>leaf_ple_rows</code>, per-slot token tracking</td></tr>
+  <tr><td rowspan="3">openvino.genai</td><td><code>src/cpp/src/llm/pipeline.cpp</code></td><td>GGML routing</td></tr>
+  <tr><td><code>src/cpp/src/gguf_utils/gguf_tokenizer.cpp</code></td><td>qwen4 pre-tokenizer, chat-template patcher</td></tr>
+  <tr><td>master merges</td><td>conflicts in <code>gguf_tokenizer.cpp</code> (master's token-type helpers) and the whisper stateful decoder</td></tr>
 </table>
 
 <h3>14.3 Glossary</h3>
@@ -980,6 +1000,8 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td>Bucket</td><td>A prefill graph for a fixed number of tokens per pass (default 64).</td></tr>
   <tr><td>KV window</td><td>A one-token graph over the first 512, 1024, … slots of the cache.</td></tr>
   <tr><td>Artifact</td><td>The former offline JSON dump of a llama.cpp graph (<code>ov-cgraph-v1/v2</code>); no longer used.</td></tr>
+  <tr><td>Hyper-connection (hc)</td><td>Qwen4's residual scheme: a small [hc, T, d] state, mixed into and out of every sublayer through low-rank projections.</td></tr>
+  <tr><td>PLE (<code>leaf_ple_rows</code>)</td><td>Qwen4's per-layer n-gram embeddings: an I32 index input the runners hash from the token ids (llama.cpp's rule; an EOS cuts the context).</td></tr>
 </table>
 
 </main>
