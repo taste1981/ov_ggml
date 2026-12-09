@@ -1,4 +1,4 @@
-# Gap analysis: OpenVINO GGML device ("Vulkan fallback"), status 2026-12-08
+# Gap analysis: OpenVINO GGML device ("Vulkan fallback"), status 2026-12-09
 
 The design review ([architecture.pdf](architecture.pdf), §12) listed 20 findings, L1–L20, from reading the code of Yamini's branches. Since then the stack has been built on Windows and tested. The main test ran all 34 models of the llama.cpp OpenVINO backend's validated list on ggml's CPU and Vulkan backends, on a Core Ultra 7 268V with an Arc 140V (Lunar Lake): see the [test report](../reports/lunarlake_core-ultra-7-268v/TEST_REPORT.md).
 
@@ -87,4 +87,4 @@ The fixes are in pull requests to Yamini's repositories, listed with their statu
 3. **Gemma-4 per-layer embeddings on Intel GPUs** (N2).
 4. **Stop tokens in GenAI's GGUF path** (N1, done 2026-11-30). Fixed in [openvino.genai #3](https://github.com/ynimmaga/openvino.genai/pull/3).
 5. **Fallback behavior and defaults**: thread count (N4, done 2026-12-01 in [openvino #123](https://github.com/ynimmaga/openvino/pull/123)), warm-up at load (N7, done 2026-12-01 in [openvino #124](https://github.com/ynimmaga/openvino/pull/124)), retry on the CPU (N5, done 2026-12-03 in [openvino #125](https://github.com/ynimmaga/openvino/pull/125)).
-6. **Correctness beyond short prompts**: sliding windows (L1, done 2026-11-16), several requests per model (L4, done 2026-11-16), weight sharing (L2, done 2026-11-16), accuracy (N8, done 2026-12-03; the paged decoder is wrong for recurrent models, [finding 21](GAP_ANALYSIS_PERF.md#2-new-gaps-found-by-testing)).
+6. **Correctness beyond short prompts**: sliding windows (L1, done 2026-11-16), several requests per model (L4, done 2026-11-16), weight sharing (L2, done 2026-11-16), accuracy (N8, done 2026-12-03; paged recurrent decoder fix submitted 2026-12-09 in [openvino #128](https://github.com/ynimmaga/openvino/pull/128) + [openvino.genai #4](https://github.com/ynimmaga/openvino.genai/pull/4), [finding 21](GAP_ANALYSIS_PERF.md#2-new-gaps-found-by-testing)).
