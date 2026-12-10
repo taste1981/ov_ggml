@@ -173,7 +173,7 @@ set PATH=C:\ov\openvino\bin\intel64\Release;C:\ov\build\genai\openvino_genai;%PA
 
 ## 6. Build the artifact dumper and dump new artifacts
 
-The artifacts in this package cover 35 models (the 34 validated ones and gpt-oss-20b) with a 512-entry KV cache, in the `ov-cgraph-v2` format. The plugin refuses `ov-cgraph-v1` artifacts from older generators; dump those again. Other models, context sizes or prefill buckets need new dumps.
+The artifacts in this package cover 35 models (the 34 validated ones and gpt-oss-20b) with a 512-entry KV cache, in the `ov-cgraph-v2` format. The plugin refuses `ov-cgraph-v1` artifacts from older generators; dump those again. Other models, context sizes or prefill buckets need new dumps. Which producer and ggml versions are supported, and how the format may change, is in the generator's [docs/ARTIFACT_VERSIONING.md](https://github.com/ynimmaga/ggml-cgraph-generator/blob/plugin_artifacts/docs/ARTIFACT_VERSIONING.md).
 
 Build llama.cpp CPU-only. If a GPU backend is present at dump time, dumps with `N_TOKENS` of 16 or more record backend-specific repacked weights that the loader can't use. Then build the generator against it:
 
@@ -205,7 +205,18 @@ set N_TOKENS=& set ALL_LOGITS=
 - `d8_all.json` is the same bucket with every row's logits, which the paged mode (`GGML_PAGED=YES`) requires.
 - Vision and whisper dumps (`dump_vision`, `DUMP_VLM_DECODER=1`, `dump_whisper`) are described in the generator's README.
 
-**Checking a new artifact against llama.cpp:** dump a reference with `set REF_OUT=ref.bin` and `set NO_FILL=1`, then run it through `ggml_llm` with `set GGML_REF=ref.bin`. The loader compares every node of the first decode step with llama.cpp's values and prints the first nodes that diverge, plus the final output's cosine similarity. Expect about 0.9999. Before the inp_scale_rows fix, Gemma 3 showed 0.0 here.
+**Checking a new artifact against llama.cpp:** dump a single-token reference at `n_kv=256` with `set REF_OUT=ref.bin`, `set NO_FILL=1`, `set ALL_LOGITS=1`, and `set PROMPT_IDS=<first_token_id>` (typically the model's BOS token ID, matching the first token GenAI feeds; without `PROMPT_IDS`, `dump_cgraph` uses synthetic token 102 and diverges at `GET_ROWS`), then run it through `ggml_llm` with `set GGML_REF=ref.bin`. The loader compares every node of the first decode step with llama.cpp's values and prints the first nodes that diverge, plus the final output's cosine similarity. Expect about 0.9999 (1.0000 on CPU). Before the inp_scale_rows fix, Gemma 3 showed 0.0 here.
+
+**Checking the artifact contract:** `scripts\check_artifact_compat.py` dumps a single-token artifact with a reference, then runs seven checks: the schema, a `GGML_REF` round trip (cosine at least 0.999, no version warning), four broken artifacts the plugin must reject cleanly (`ov-cgraph-v1`, an unknown format, no `producer`, an unknown recipe kind), and a `ggml_version` mismatch that must only warn. It prints `[PASS]` or `[FAIL]` per check and exits with 0 only if all pass. Run it after bumping ggml or the producer commit, with the DLL `PATH` from section 5 set:
+
+```bat
+python -I <package>\scripts\check_artifact_compat.py ^
+    --dump-cgraph C:\ov\ggml-cgraph-generator\build\Release\dump_cgraph.exe ^
+    --ggml-llm build\ggml_llm\Release\ggml_llm.exe ^
+    --model Llama-3.2-1B-Instruct-Q4_K_M.gguf
+```
+
+`--expected-ggml-version` (default `0.23.0`) is the ggml version the dump must record, and `--backend` (default `CPU`) sets `GGML_BACKEND`. The dump uses the model's BOS token, the first token GenAI feeds for chat models; for a model whose prompt does not start with BOS, pass `--first-token-id`.
 
 ## 7. Assembling a package like this one
 
