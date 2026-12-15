@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One GGUF frontend, two device backends</title>
+<style>
+  :root {
+    --bg: #10141b; --panel: #161c26; --panel2: #1b2330; --ink: #d7dee9;
+    --dim: #8b97a8; --accent: #4da3ff; --accent2: #ffb454; --green: #6fca8b;
+    --red: #ff7b72; --border: #2a3444; --mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.6 "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 44px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  .sub { color: var(--dim); margin: 0 0 32px; }
+  p { margin: 8px 0; }
+  code { font-family: var(--mono); font-size: 13px; background: var(--panel2);
+         padding: 1px 5px; border-radius: 4px; }
+  .diagram { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+             padding: 18px; margin: 14px 0; }
+  .row { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+  .box { flex: 1; min-width: 200px; background: var(--panel2); border: 1px solid var(--border);
+         border-radius: 8px; padding: 12px 14px; }
+  .box .t { font-weight: 600; margin-bottom: 4px; }
+  .box .d { color: var(--dim); font-size: 13px; }
+  .box.ov  { border-color: #2f5e8c; } .box.ov .t  { color: var(--accent); }
+  .box.gg  { border-color: #7a5a2c; } .box.gg .t  { color: var(--accent2); }
+  .box.neu { border-color: #3c6e4a; } .box.neu .t { color: var(--green); }
+  .arrow { text-align: center; color: var(--dim); font-size: 20px; margin: 4px 0; }
+  .arrow.side { flex: 0 0 auto; align-self: center; font-size: 22px; padding: 0 2px; }
+  pre { background: #0b0f15; border: 1px solid var(--border); border-radius: 8px;
+        padding: 12px 14px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px;
+        line-height: 1.5; }
+  pre .c { color: #5b6b7d; }
+  .note { background: #1d2430; border-left: 3px solid var(--accent); border-radius: 6px;
+          padding: 10px 14px; margin: 14px 0; }
+  .answer { background: #241d2e; border: 1px solid #4a3a63; border-left: 4px solid #9d7bd8;
+            border-radius: 8px; padding: 14px 18px; margin: 18px 0; }
+  .answer .t { color: #c7b0ff; font-weight: 700; font-size: 16px; margin-bottom: 6px; }
+  .term { color: var(--green); }
+  .term.ov { color: var(--accent); }
+  .term.gg { color: var(--accent2); }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--panel2); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>One GGUF frontend, two device backends</h1>
+<p class="sub">How the same builder output serves the OpenVINO CPU/GPU devices and the GGML device
+&mdash; and what &ldquo;the two paths share the same builder&rdquo; actually means.</p>
+
+<h2>The short answer up front</h2>
+<div class="answer">
+<div class="t">Does OpenVINO&rsquo;s convert() accept a ggml cgraph as input?</div>
+<p><b>No.</b> convert() never sees a <i>cgraph</i> &mdash; the cgraph (a run of <code>ggml_tensor</code>
+nodes in a <code>ggml_context</code>) exists only inside the GGML plugin, and only after the plugin&rsquo;s
+emitter builds it.</p>
+<p>What both paths share is the frontend&rsquo;s <b>own intermediate representation</b>, the
+<span class="term">GgufGraph</span>: a stateless list of operations that merely <i>borrow ggml&rsquo;s
+op names</i> (<code>GGML_OP_MUL_MAT</code>, <code>GGML_OP_GET_ROWS</code>, &hellip;) as a convenient,
+neutral vocabulary. It contains no ggml tensors, no ggml context, no ggml library objects at all.</p>
+<p>Think of it as a recipe written with ggml ingredient names, cooked in two different kitchens:</p>
+<ul>
+  <li><b>The OpenVINO kitchen</b> (convert()): each <code>GGML_OP_*</code> line is translated by a
+      registered function into real OpenVINO ops (<code>MatMul</code>, <code>Gather</code>,
+      <code>Softmax</code>&hellip;) &rarr; an <code>ov::Model</code>, then normalizations turn it into the
+      stateful IR the plugins want.</li>
+  <li><b>The GGML kitchen</b> (the GGML plugin): each <code>GGML_OP_*</code> line is emitted by the
+      plugin&rsquo;s own emitter into a real <code>ggml_tensor</code> graph &rarr; the cgraph.</li>
+</ul>
+</div>
+
+<h2>The three layers</h2>
+<div class="diagram">
+<div class="row">
+  <div class="box neu"><div class="t">1 &middot; The builder <span class="term">(shared)</span></div>
+    <div class="d">Parses the .gguf, resolves the architecture from the registry, and emits the model as a
+    <b>GgufGraph</b> &mdash; the neutral IR. One implementation, used by every device.</div></div>
+</div>
+<div class="arrow">&#8595;</div>
+<div class="row">
+  <div class="box ov"><div class="t">2a &middot; OV lowering <span class="term ov">(OpenVINO devices)</span></div>
+    <div class="d">TranslateSession translates each GgufGraph op through the op table into OV ops &rarr;
+    an ov::Model. MakeStateful then pairs cache read/write edges into ReadValue/Assign states &rarr; the
+    stateful IR CPU/GPU plugins consume.</div></div>
+  <div class="box gg"><div class="t">2b &middot; GGML lowering <span class="term gg">(GGML device)</span></div>
+    <div class="d">The plugin&rsquo;s <code>gguf_emitter</code> walks the same GgufGraph ops and emits
+    ggml operations into a ggml context &rarr; a static-shape cgraph. The runners own the state tensors
+    between steps.</div></div>
+</div>
+</div>
+<p>The important line is between 1 and 2: the builder does <b>not</b> know which device will consume its
+output. It writes the graph down once, statelessly, with explicit &ldquo;read old / write new&rdquo;
+edges. The device-specific story begins only at step 2.</p>
+
+<h2>What exactly is shared in step 1</h2>
+<p>The call chain both entry points drive:</p>
+<pre><span class="c">// OV path:  FrontEnd::convert()                    // GGML path: build_graph() (dev API, ours)</span>
+gguf_model-&gt;m_builder(ops, component)                load_gguf_builder(file, registry)(get_supported_ops(), "")
+    &#8595;                                                 &#8595;
+<span class="c">// both land here:</span>
+make_gguf_builder(loaded_gguf, registry)
+    &#8595;
+definition.factory(ctx)            <span class="c">// arch handler from the registry: DecoderBuilder (decoder</span>
+                                   <span class="c">// family) or a dedicated builder (mamba2, qwen4exp, ...)</span>
+    &#8595;
+blocks/*.cpp                       <span class="c">// attention, ffn, gated_delta_net, qwen4exp, ...</span>
+    &#8595;
+GraphEmitter::add_op(...)          <span class="c">// appends one op to the GgufGraph</span></pre>
+<p>&ldquo;Same builder&rdquo; therefore means: <b>one</b> GGUF parser, <b>one</b> metadata&rarr;config
+resolution, <b>one</b> arch registry, <b>one</b> set of block emitters &mdash; and the resulting GgufGraph
+is <b>identical regardless of the consuming device</b>. This is the design decision from the 2026-12-01
+work, and upstream has since adopted the same IR for their native GGUF path.</p>
+
+<h2>The GgufGraph: what the neutral IR looks like</h2>
+<p>It is <b>not</b> a cgraph. It is a plain structure the frontend owns:</p>
+<pre>GgufGraph {
+  nodes:            [ { op_type: "GGML_OP_MUL_MAT", name: "blk.0.ffn_gate",
+                        inputs: ["blk.0.ffn_gate.weight", "blk.0.ffn_norm"], attrs: {...} },
+                      { op_type: "GGML_OP_GET_ROWS", name: "moe_w", ... },
+                      ... ]
+  weights:          blk.0.attn_q.weight &rarr; { gguf_source, qtype, shape }
+  model_inputs:     inp_ids [1,1,1,T], cache_k_l0 [1,D,n_kv,head], ...
+  model_outputs:    logits, cache_k_l0, ...        <span class="c">// written-through caches are RESULTS</span>
+  recurrent_states: [ (ssm_state_l0, ssm_state_l0_out), ... ]   <span class="c">// read/write pairs</span>
+}</pre>
+<p>Statefulness is written down as <b>edges, not as state</b>:</p>
+<ul>
+  <li>a KV cache is an ordinary f16 model <b>input</b>; <code>GGML_OP_SET_ROWS(cur, idx, cache)</code>
+      produces the updated cache, which is listed as a model <b>output</b>;</li>
+  <li>convolution/SSM state lives in <code>recurrent_states</code> as (old name, new name) pairs.</li>
+</ul>
+<p>Both consumers then decide what &ldquo;state&rdquo; means to them:</p>
+<table>
+<tr><th>Concern</th><th>OpenVINO CPU/GPU</th><th>GGML device</th></tr>
+<tr><td>Op lowering</td><td>op_table translators: <code>GGML_OP_MUL_MAT</code> &rarr;
+    <code>v1::MatMul</code> etc. (55 entries)</td><td><code>gguf_emitter.cpp</code>:
+    <code>GGML_OP_MUL_MAT</code> &rarr; <code>ggml_mul_mat(...)</code></td></tr>
+<tr><td>Statefulness</td><td><b>MakeStateful pass</b>: cache input + matching output become
+    ReadValue/Assign states; <code>recurrent_states</code> drive the pairing. Plugin then fuses
+    stateful SDPA etc.</td><td><b>The runners are stateful</b>: each per-shape cgraph reads the
+    runner-owned state tensors and writes the updated values back in-graph
+    (<code>SET_ROWS</code> + <code>write_back_state</code>)</td></tr>
+<tr><td>Shape policy</td><td>Dynamic dims (D = -1) are fine; one model, any length</td><td>ggml graphs
+    are static-shape: one cgraph per shape combo (the GraphSet), reused while shapes repeat</td></tr>
+</table>
+
+<h2>Why the vocabulary is GGML-flavored at all</h2>
+<p>The GgufGraph dialect deliberately uses ggml op names because the GGML device was the first consumer
+of this IR: the builder was written so the plugin could emit each line 1:1 into ggml, and llama.cpp&rsquo;s
+graph semantics (shapes, norms, scaling order) became the reference behavior &mdash; which is also what
+makes the bit-exact comparisons against llama.cpp possible. The OpenVINO side simply registered a
+translator for every dialect op. Nothing about the IR depends on the ggml <i>library</i>; it depends on
+the <i>vocabulary</i>.</p>
+
+<h2>The one exception: dedicated arch builders</h2>
+<p>An arch handler may skip the dialect and emit <b>raw OpenVINO ops</b> into the graph instead.
+Upstream&rsquo;s new qwen4exp builder does exactly that &mdash; <code>QSAIndexer</code>, opset17
+<code>SparseAttention</code>, <code>NGramHashFunction</code> have no ggml equivalent, so its graph lines
+are not translatable by the GGML emitter. That is why the device registry matters:</p>
+<div class="diagram">
+<div class="row">
+  <div class="box ov"><div class="t">convert() &middot; qwen4exp</div>
+    <div class="d">catalog row <code>{"qwen4exp", make_qwen4exp_builder}</code> &rarr; the dedicated builder
+    &rarr; OV-op graph &rarr; CPU/GPU work (sparse attention, n-gram, MTP).</div></div>
+  <div class="box gg"><div class="t">build_graph() &middot; qwen4exp</div>
+    <div class="d"><code>ggml_device_arch_registry()</code> replaces that row with
+    <code>make_decoder_architecture("qwen4exp", Interleaved)</code> &rarr; the decoder family &rarr;
+    our GGML-op blocks &rarr; the emitter can translate it. (Dense attention; at the contexts the GGML
+    device runs, the sparse token budget selects every block.)</div></div>
+</div>
+</div>
+<p>So &ldquo;same builder&rdquo; is the rule for the whole decoder family &mdash; the general,
+registry-registered path &mdash; while individual dedicated builders may opt into device-specific op
+sets, and then the <i>registry</i> (per device) decides which handler an architecture resolves to.</p>
+
+<h2>One mental model to keep</h2>
+<div class="note">
+<p><b>Builder = author.</b> Writes the book once (the GgufGraph), in a neutral script. It does not care
+who reads it.</p>
+<p><b>convert() = translator.</b> Rewrites the book op-by-op into OpenVINO ops, then a later pass
+(MakeStateful) binds the loose state edges into ReadValue/Assign variables &mdash; the stateful IR the
+CPU/GPU plugins expect.</p>
+<p><b>gguf_emitter = another translator.</b> Rewrites the same book op-by-op into ggml operations; the
+cgraph stays stateless and the <i>runner</i> around it carries the state tensors from step to step.</p>
+<p>The ggml cgraph is a product of one kitchen, not an input to the other.</p>
+</div>
+
+</div>
+</body>
+</html>

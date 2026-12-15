@@ -110,12 +110,12 @@
 <table class="meta">
   <tr><td>Status</td><td>Proof of concept on branch <code>ggml_gguf_runtime</code>, not yet reviewed. Experimental and <b>off by default</b> (<code>ENABLE_GGML_PLUGIN=OFF</code>).</td></tr>
   <tr><td>Code</td><td>
-    OpenVINO: <code>ynimmaga/openvino@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino</code>) at <code>e8975c09b95</code>: <code>ggml_plugin</code> (<code>be838c56</code>) plus two merges of <code>openvinotoolkit/openvino</code> master (<code>c8104074101</code>, then <code>84f0dc15307</code> on 2026-12-08), the five commits of §14.1, and the Qwen4 support commit.<br>
-    OpenVINO GenAI: <code>ynimmaga/openvino.genai@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino.genai</code>) at <code>dfafc23</code>: <code>ggml_adapter</code> (<code>ce675e6</code>) plus two merges of master (<code>de3f60c</code>, then <code>b9edb5f</code>), the routing commit, and the Qwen4 tokenizer commit.</td></tr>
+    OpenVINO: <code>ynimmaga/openvino@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino</code>) at <code>74d3a749c6c</code>: <code>ggml_plugin</code> (<code>be838c56</code>) plus three merges of <code>openvinotoolkit/openvino</code> master (<code>c8104074101</code>, <code>84f0dc15307</code> on 2026-12-08, <code>295c534e17a0</code> on 2026-12-15), the five commits of §14.1, the Qwen4 support commit, and the ggml-device MoE fix (§6.1, §14.1).<br>
+    OpenVINO GenAI: <code>ynimmaga/openvino.genai@ggml_gguf_runtime</code> (same branch on <code>taste1981/openvino.genai</code>) at <code>2dba409</code>: <code>ggml_adapter</code> (<code>ce675e6</code>) plus three merges of master (<code>de3f60c</code>, <code>b9edb5f</code>, <code>33e81a06edf</code> on 2026-12-15), the routing commit, and the Qwen4 tokenizer commit.</td></tr>
   <tr><td>Build</td><td><a href="https://github.com/taste1981/ov_ggml/blob/main/BUILD_GGUF_RUNTIME.md">BUILD_GGUF_RUNTIME.md</a> in the ov_ggml repository: step-by-step build and run instructions for these branches (Windows).</td></tr>
   <tr><td>Supersedes</td><td>The artifact design of 2026-11-12 ("GGUF models on ggml backends via offline-captured llama.cpp graphs"). That design and its branches stay as they are and serve as the A/B reference.</td></tr>
   <tr><td>Audience</td><td>OpenVINO core, GGUF frontend and OpenVINO GenAI reviewers</td></tr>
-  <tr><td>Date</td><td>2026-12-01 (updated 2026-12-09: master sync, Qwen4)</td></tr>
+  <tr><td>Date</td><td>2026-12-01 (updated 2026-12-09: master sync, Qwen4; 2026-12-15: master sync incl. upstream Qwen4, device-aware MoE selection, Mellum2)</td></tr>
 </table>
 
 <nav class="toc"><b>Contents</b>
@@ -599,6 +599,7 @@ return std::make_unique&lt;StatefulLLMPipeline&gt;(compiled.create_infer_request
   <li><b>Inputs carry llama.cpp's names and meaning:</b> <code>inp_tokens</code>, <code>inp_pos</code>, <code>inp_out_ids</code>, <code>inp_kv_idx</code>, <code>self_kq_mask(_swa)</code>, per-layer <code>cache_k_l*</code>/<code>cache_v_l*</code> written by <code>SET_ROWS</code>, and recurrent <code>conv/ssm</code> states. Qwen4 adds <code>leaf_ple_rows</code>, the PLE n-gram embedding indices the runners hash from the token ids (§7.3). The output is <code>logits</code>. These are the inputs the plugin's runners already drove for the dumped graphs.</li>
   <li><b>Weights</b> are <code>GGML_OP_NONE</code> leaves named by GGUF tensor. <code>graph_weight()</code> tells whether a leaf is the native tensor or a constant the builder generated (for example a scaled or reshaped copy).</li>
   <li><b>Eager translation:</b> the builder translates each op to OpenVINO as it adds it, so <code>GgufGraph::values</code> holds every tensor's <code>ov::Output</code>. The plugin reads ranks and static dimensions from it.</li>
+  <li><b>Device-aware selection (2026-12-15):</b> <code>build_graph()</code> resolves architectures through a private registry — <code>qwen4exp</code> maps back to the decoder family, because the catalog's dedicated qwen4exp builder emits OpenVINO ops (<code>QSAIndexer</code>, opset17 <code>SparseAttention</code>, <code>NGramHashFunction</code>) that the plugin cannot translate — and marks the build: <code>BuildContext::ggml_device</code> reaches the blocks as <code>GraphEmitter::for_ggml()</code>, so converter-only layouts (the fused-GatherMatmul MoE form) stay off ggml-device graphs. <code>convert()</code> leaves the flag off.</li>
 </ul>
 
 <h3>6.2 The export</h3>
@@ -608,8 +609,10 @@ GGUF_FRONTEND_API std::shared_ptr&lt;const GgufGraph&gt; build_graph(const std::
 struct GgufGraphWeight { std::string source_name; ov::Shape shape; int qtype = 0; bool native = true; ov::Tensor data; };
 GGUF_FRONTEND_API GgufGraphWeight graph_weight(const GgufOp&amp; op);
 
-// build_graph.cpp: the same builder and registry convert() uses
-return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</code></pre>
+// build_graph.cpp: the same builder machinery convert() uses, with the ggml-device registry
+// (§6.1) and the ggml_device flag that keeps converter-only layouts off the graph
+return make_gguf_builder(get_gguf_data(file), ggml_device_arch_registry(),
+                         /*ggml_device=*/true)(get_supported_ops(), /*component=*/"");</code></pre>
 <p>The dev API carries no compatibility promise, and the builder changes quickly (nine frontend commits in the eleven days before the branch). The plugin therefore fails at compile time, naming the op, whenever it meets an op, op case or attribute it does not emit, and it checks every static dimension it derives against the builder's recorded shape.</p>
 
 <h3>6.3 Frontend fixes made for parity</h3>
@@ -936,7 +939,7 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
 <!-- ================================================================================== -->
 <h2 id="plan">13. Further plan and open questions</h2>
 <div class="callout plan">
-<p><b>Next.</b> Review on the <code>ggml_gguf_runtime</code> branches. Since 2026-12-01 both branches were re-synced with master and gained Qwen4 support (§7.3, §14.1): OpenVINO has the master merge <code>b0d9c2953ec</code> and the Qwen4 commit <code>e8975c09b95</code> on top of the five original commits; GenAI has the master merge <code>e18de49</code> and the tokenizer commit <code>dfafc23</code> after the routing commit.</p>
+<p><b>Next.</b> Review on the <code>ggml_gguf_runtime</code> branches. Since 2026-12-01 both branches were re-synced with master twice and gained Qwen4 support (§7.3, §14.1). The 2026-12-15 sync takes upstream's Qwen4 frontend support (#40683) on the <code>convert()</code> side while the GGML device keeps the decoder-family Qwen4 (§6.1), adopts upstream's renormalized top-k router (the plugin's TOP_K emitter gained the normalized-weights output), and gained the device-aware MoE selection after Mellum2 — the first bias-free plain-SwiGLU MoE outside the arch exclusions — fell into the converter-only GatherMatmul layout. Re-verified after the sync: 35/35 bit-exact on CPU at artifact shapes, Vulkan sweep and GenAI e2e identical to the previous run, Qwen4 bit-exact against the pre-sync build; Mellum2 runs on the GGML device and its text matches the frontend's <code>convert()</code> path.</p>
 </div>
 <ol>
   <li>Offer the frontend changes upstream on their own: the dev API export, and the fixes, which also correct <code>convert()</code> for Phi-3.5/Phi-4 and add Granite and EXAONE-3.5.</li>
@@ -964,10 +967,13 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td><code>a5a49cc7592</code></td><td>ggml plugin: decode short sequences on smaller KV windows</td></tr>
   <tr><td><code>b0d9c2953ec</code></td><td>Merge openvinotoolkit/openvino master (84f0dc15307) into ggml_gguf_runtime</td></tr>
   <tr><td><code>e8975c09b95</code></td><td>[GGUF] Support qwen4exp (Qwen4) on the GGML device</td></tr>
-  <tr><td rowspan="4">openvino.genai</td><td><code>d03e7d8</code></td><td>Merge openvinotoolkit/openvino.genai master (de3f60c) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>7a343603b65</code></td><td>Merge openvinotoolkit/openvino master (295c534e17a0) into ggml_gguf_runtime</td></tr>
+  <tr><td><code>74d3a749c6c</code></td><td>[GGUF] Keep ggml-device graphs on ggml-emittable MoE forms</td></tr>
+  <tr><td rowspan="5">openvino.genai</td><td><code>d03e7d8</code></td><td>Merge openvinotoolkit/openvino.genai master (de3f60c) into ggml_gguf_runtime</td></tr>
   <tr><td><code>41a43da</code></td><td>[GGML] Run .gguf models on the GGML device from LLMPipeline</td></tr>
   <tr><td><code>e18de49</code></td><td>Merge openvinotoolkit/openvino.genai master (b9edb5f) into ggml_gguf_runtime</td></tr>
   <tr><td><code>dfafc23</code></td><td>[GGUF] Qwen4 tokenizer: pre-tokenizer and chat-template fallback</td></tr>
+  <tr><td><code>2dba409</code></td><td>Merge openvinotoolkit/openvino.genai master (33e81a06edf) into ggml_gguf_runtime</td></tr>
 </table>
 
 <h3>14.2 Files</h3>
@@ -984,6 +990,7 @@ return load_gguf_builder(file, default_arch_registry())(get_supported_ops());</c
   <tr><td><code>cmake/features.cmake</code>, <code>src/CMakeLists.txt</code>, <code>thirdparty/dependencies.cmake</code>, <code>thirdparty/ggml/CMakeLists.txt</code>, <code>src/plugins/ggml/CMakeLists.txt</code></td><td><code>ENABLE_GGML_PLUGIN</code>, linking</td></tr>
   <tr><td><code>src/frontends/gguf/src/builder/blocks/qwen4exp.{hpp,cpp}</code>; <code>gated_delta_net.cpp</code>, <code>ffn.cpp</code>; <code>arch/{decoder_builder,decoder_family}.cpp</code>, <code>arch_registry.cpp</code>; <code>decoder_config.*</code>, <code>decoder_metadata.cpp</code>, <code>dev_api/…/decoder_options.hpp</code>; <code>op/view.cpp</code>, <code>op_table.cpp</code>, <code>quant/gguf.cpp</code></td><td>Qwen4: hc mix/combine, PLE, fused qkvz / beta-alpha splits, negative-length VIEW slices, ABS/SGN, the <code>native = false</code> fix</td></tr>
   <tr><td><code>src/plugins/ggml/src/{gguf_emitter.cpp, paged_runner.{hpp,cpp}}</code></td><td>REPEAT emission, <code>leaf_ple_rows</code>, per-slot token tracking</td></tr>
+  <tr><td><code>src/frontends/gguf/src/builder/{build_graph, gguf_builder, graph_emitter}.*</code>, <code>arch/decoder_builder.cpp</code>, <code>blocks/{ffn,attention,gated_delta_net}.cpp</code>, <code>dev_api/…/builder/model_builder.hpp</code>; <code>src/plugins/ggml/src/gguf_emitter.cpp</code></td><td>2026-12-15 sync: the ggml-device registry (§6.1), the TOP_K normalized-weights router output, the <code>force_dense</code> attention flag, the phi3/gemma pre-scale kept in the dense branch, the packed-GDN unpack gated off qwen4exp</td></tr>
   <tr><td rowspan="3">openvino.genai</td><td><code>src/cpp/src/llm/pipeline.cpp</code></td><td>GGML routing</td></tr>
   <tr><td><code>src/cpp/src/gguf_utils/gguf_tokenizer.cpp</code></td><td>qwen4 pre-tokenizer, chat-template patcher</td></tr>
   <tr><td>master merges</td><td>conflicts in <code>gguf_tokenizer.cpp</code> (master's token-type helpers) and the whisper stateful decoder</td></tr>

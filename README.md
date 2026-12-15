@@ -21,6 +21,7 @@ The models are the Q4_K_M files from the "Validated Models" table of the llama.c
 - [Architecture and design review](docs/architecture.pdf) of the GGML device, its GenAI integration and the artifact dumper. It is also in [HTML](docs/architecture.html); download that to view it in a browser.
 - [BUILD.md](BUILD.md): how to build everything from source on Windows.
 - [Design of the GGML device without artifacts](docs/gguf_runtime_design.pdf): on the `ggml_gguf_runtime` branches of OpenVINO and GenAI, OpenVINO's GGUF frontend builds the graphs at compile time, so the device compiles a `.gguf` directly and needs no dumped artifacts. It is also in [HTML](docs/gguf_runtime_design.html).
+- [One builder, two consumers](docs/gguf_runtime_two_paths.html): how the same GGUF-frontend builder output serves the OpenVINO devices and the GGML device, and what convert() actually consumes (not a ggml cgraph).
 - [BUILD_GGUF_RUNTIME.md](BUILD_GGUF_RUNTIME.md): how to build and run the `ggml_gguf_runtime` branches.
 - [PR_GATEKEEPING.md](PR_GATEKEEPING.md): the pull requests to Yamini's repositories that this package needs, and their status.
 
