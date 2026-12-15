@@ -38,10 +38,10 @@ The disk space and build time match BUILD.md's OpenVINO and GenAI rows. There is
 
 | Repository | Branch | Tested at |
 | :-- | :-- | :-- |
-| OpenVINO | `ynimmaga/openvino` `ggml_gguf_runtime` (same branch on `taste1981/openvino`) | `e8975c09b95` |
-| GenAI | `ynimmaga/openvino.genai` `ggml_gguf_runtime` (same branch on `taste1981/openvino.genai`) | `dfafc23` |
+| OpenVINO | `ynimmaga/openvino` `ggml_gguf_runtime` (same branch on `taste1981/openvino`) | `ba94a8299cd` |
+| GenAI | `ynimmaga/openvino.genai` `ggml_gguf_runtime` (same branch on `taste1981/openvino.genai`) | `2dba409` |
 
-The OpenVINO branch is `ggml_plugin` (`be838c56`) with OpenVINO master merged (again on 2026-12-08) and the five original commits plus the Qwen4 support commit on top. The GenAI branch is `ggml_adapter` (`ce675e6`) with GenAI master merged (again on 2026-12-08) and the routing plus Qwen4 tokenizer commits on top.
+The OpenVINO branch carries two OpenVINO master merges (2026-12-08, 2026-12-15) and, on top, the GGUF-frontend builder for the GGML device (`build_graph()`), the Mellum2 router fix, chunked recurrent prefill, and the ggml v0.29.0 pin. The GenAI branch carries two master merges and the routing plus Qwen4 tokenizer commits on top.
 
 ```bat
 mkdir C:\ov & cd /d C:\ov
@@ -82,7 +82,7 @@ cmake --build build\openvino --config Release -j 16
 
 | Option | Effect |
 | :-- | :-- |
-| `ENABLE_GGML_PLUGIN=ON` | Builds the `GGML` device plugin and fetches ggml v0.23.0 with two local patches. ggml is linked statically into the plugin, with its symbols hidden. It replaces `ENABLE_GGML_CGRAPH_LOADER`, which no longer exists. |
+| `ENABLE_GGML_PLUGIN=ON` | Builds the `GGML` device plugin and fetches ggml v0.29.0 (pinned deliberately) with two local patches (PTQ1_0 ternary type; `GGML_MAX_NAME` 64→128). ggml is linked statically into the plugin, with its symbols hidden. It replaces `ENABLE_GGML_CGRAPH_LOADER`, which no longer exists. |
 | `ENABLE_OV_GGUF_FRONTEND` | Must stay `ON` (the default): the plugin takes the model's graph from the GGUF frontend, and configure stops with an error otherwise. |
 | `ENABLE_GGML_VULKAN=ON` | ggml's Vulkan backend; needs `glslc`. With `OFF`, only ggml's CPU backend is built and no Vulkan SDK is needed. |
 | `ENABLE_INTEL_GPU=ON` | OpenVINO's own GPU plugin, the baseline on Intel GPUs. Optional. |
@@ -166,13 +166,33 @@ For continuous batching, pass a scheduler configuration instead: `ov::genai::LLM
 ## 6. Differences from the artifact build
 
 - **No llama.cpp, generator or artifacts.** BUILD.md step 6 and the `artifacts\` folder do not apply. Any context size and prefill bucket is a compile property.
-- **Models:** the decoder architectures of OpenVINO's GGUF frontend, which cover all 35 models of the artifact set (34 validated models and gpt-oss-20b), plus qwen4exp (Qwen4-35B-A3B) from the 2026-12-09 commit: run it like any other model, e.g. `benchmark_genai.exe -m Qwen4-35B-A3B-Q4_K_M.gguf -d GGML -p "The capital of France is"` (recurrent models prefill one token per pass). Whisper, BERT-family encoders, Qwen-Image DiT and VLM projectors ran from dumped graphs and are not supported on this branch.
+- **Models:** the decoder architectures of OpenVINO's GGUF frontend, which cover all 35 models of the artifact set (34 validated models and gpt-oss-20b), plus qwen4exp (Qwen4-35B-A3B) from the 2026-12-09 commit: run it like any other model, e.g. `benchmark_genai.exe -m Qwen4-35B-A3B-Q4_K_M.gguf -d GGML -p "The capital of France is"`. Recurrent models prefill through whole-bucket chunks (bucket sizes halve down to 2), so a remainder decomposes into a few passes instead of one-token steps. Whisper, BERT-family encoders, Qwen-Image DiT and VLM projectors ran from dumped graphs and are not supported on this branch.
 - **GPU memory:** the default context of up to 4096 slots needs room for its KV cache. On a 6 GB GPU the 8B models need a smaller `GGML_CONTEXT_SIZE`, and 512 fits every model that fits at all. The out-of-memory error names the slot count and this property.
 - **Batching:** the default (stateful) pipeline runs one sequence; batches and beam search need continuous batching (`GGML_PAGED=YES`, or a `SchedulerConfig`).
 
 ## 7. Assembling a package
 
 As in [BUILD.md step 7](BUILD.md#7-assembling-a-package-like-this-one), with `openvino_gguf_frontend.dll` and `openvino_ggml_plugin.dll` (ggml inside) in place of the loader DLL. The only DLL that must come from the system is `vulkan-1.dll`, which ships with the GPU driver.
+
+## 8. Accuracy and performance tooling
+
+Everything needed to replicate the accuracy and Panther Lake performance results
+(`reports/ggml-device-accuracy-2026-12-15.md` and
+`reports/pantherlake_core-ultra-x7-358h/GGML_vs_llamacpp_2026-12-15.md`) ships in this
+package:
+
+| Tool | Where | What it does |
+| :-- | :-- | :-- |
+| `perf_genai` | `src\ggml_requests\` (adds to the `ggml_requests` project above) | the Panther Lake driver: GenAI `LLMPipeline(model.gguf, "GGML")` with GenAI perf metrics, 1 warm-up + N measured runs, medians |
+| `perf_ggml` / `dump_ggml` | `src\ggml_requests\` | raw-plugin perf driver; per-position logits dump for the KLD checks |
+| `dump_llamacpp` | `src\llamacpp_dump\` (its own CMake project against a llama.cpp build tree) | llama.cpp logits dump: whole-corpus batch or per-token; see `scripts\accuracy\README.md` |
+| qwen4exp test patch | `src\llamacpp_dump\qwen4exp_test_patch.diff` | llama.cpp test-infra only: qwen4 tokenizer pre-type + unfused hyper-connections for the Qwen4-35B-A3B A/B |
+| accuracy scripts | `scripts\accuracy\` | `kld_compare.py` / `kld_sweep.py` (KLD + PPL + same-top), `level1_sweep.py` (greedy sweep vs `llama-cli`), `make_corpus.py` (wikitext-2-raw download) — build/run recipes in `scripts\accuracy\README.md` |
+| benchmark package | `benchmark\pantherlake_2026_12_15\` | the 2-stack prefill/decode comparison: `README.md` (methodology), `scripts\run_all.bat`, `scripts\collect.py`, the prompt texts, and the package-assembly list |
+
+The reference llama.cpp tree for all comparisons is `dd6b945be` — its vendored ggml is
+exactly 0.29.0, the same release the GGML device pins. Build `llama-cli` and `llama-bench`
+from it (Vulkan backend for the package, CPU is enough for the accuracy runs).
 
 ## Windows notes
 

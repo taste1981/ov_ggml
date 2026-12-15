@@ -1,0 +1,37 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 12db2068e..faaf30fc2 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -338,10 +338,12 @@ llama_context::llama_context(
+     cparams.fused_lid = true;
+     cparams.auto_flid = false;
+ 
+-    cparams.fused_dsv4_hc_pre  = true;
+-    cparams.fused_dsv4_hc_comb = true;
+-    cparams.fused_dsv4_hc_post = true;
+-    cparams.auto_fhc           = true;
++    // Local test patch (bit-exactness A/B vs the GGML device's unfused graph): run qwen4exp with
++    // the unfused hyper-connection ops, matching the frontend's emitted fallbacks.
++    cparams.fused_dsv4_hc_pre  = false;
++    cparams.fused_dsv4_hc_comb = false;
++    cparams.fused_dsv4_hc_post = false;
++    cparams.auto_fhc           = false;
+ 
+     // only the indexer models build this mask, skip the probe for the others
+     cparams.fused_top_k_mask = true;
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index 229a051e0..abb26f450 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -2580,7 +2580,10 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
+                 pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN2;
+                 clean_spaces = false;
+             } else if (
+-                    tokenizer_pre == "qwen35") {
++                    tokenizer_pre == "qwen35" ||
++                    tokenizer_pre == "qwen4") {
++                // Local test patch: Qwen4's tokenization_qwen4.py pattern is the qwen35 alternation
++                // with the contractions in one case-insensitive group (the same accepted language).
+                 pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN35;
+                 clean_spaces = false;
+             } else if (
